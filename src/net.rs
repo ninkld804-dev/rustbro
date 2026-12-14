@@ -21,7 +21,7 @@ use windows::Win32::Networking::WinHttp::{
 use crate::url_util::{ParsedUrl, resolve_href};
 
 /// Hard cap per Lite page fetch (2.5 MB) to guarantee <= 40 MB total RAM even on huge pages.
-const MAX_RESPONSE_BYTES: usize = 2_500_000;
+pub const MAX_RESPONSE_BYTES: usize = 2_500_000;
 const MAX_REDIRECTS: usize = 6;
 
 #[derive(Debug, Clone)]
