@@ -1,0 +1,894 @@
+/// Pure-Rust streaming HTML5 parser & semantic document builder for Ferro's Lite Engine.
+/// Zero external crates, tiny memory footprint, Thai/Unicode entity support, clickable links & forms.
+
+use crate::storage::{Bookmark, HistoryEntry};
+use crate::url_util::resolve_href;
+
+#[derive(Debug, Clone)]
+pub struct Span {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub code: bool,
+    pub href: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BannerAction {
+    SwitchToFull,
+}
+
+#[derive(Debug, Clone)]
+pub enum Block {
+    Heading { level: u8, spans: Vec<Span> },
+    Paragraph { spans: Vec<Span> },
+    ListItem { bullet: String, spans: Vec<Span> },
+    Quote { spans: Vec<Span> },
+    CodeBlock { text: String },
+    Divider,
+    SearchForm {
+        action_url: String,
+        param_name: String,
+        placeholder: String,
+        button_label: String,
+    },
+    ActionBanner {
+        message: String,
+        button_label: String,
+        action: BannerAction,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub url: String,
+    pub title: String,
+    pub blocks: Vec<Block>,
+    pub load_ms: u64,
+    pub bytes_read: usize,
+    pub status_code: u32,
+}
+
+impl Document {
+    pub fn loading(url: &str) -> Self {
+        Self {
+            url: url.to_string(),
+            title: format!("Loading {url}..."),
+            blocks: vec![
+                Block::Heading {
+                    level: 2,
+                    spans: vec![plain_span("Loading...")],
+                },
+                Block::Paragraph {
+                    spans: vec![plain_span(url)],
+                },
+            ],
+            load_ms: 0,
+            bytes_read: 0,
+            status_code: 0,
+        }
+    }
+
+    pub fn error_page(url: &str, err: &str) -> Self {
+        Self {
+            url: url.to_string(),
+            title: "Page Load Error".to_string(),
+            blocks: vec![
+                Block::Heading {
+                    level: 1,
+                    spans: vec![plain_span("Unable to load page in Lite Mode")],
+                },
+                Block::Paragraph {
+                    spans: vec![plain_span(&format!("URL: {url}"))],
+                },
+                Block::CodeBlock {
+                    text: err.to_string(),
+                },
+                Block::ActionBanner {
+                    message: "Try opening this page in Full WebView2 Engine (supports JS, TLS edge cases, and complex apps).".to_string(),
+                    button_label: "Open in Full Mode".to_string(),
+                    action: BannerAction::SwitchToFull,
+                },
+            ],
+            load_ms: 0,
+            bytes_read: 0,
+            status_code: 0,
+        }
+    }
+
+    pub fn home_page(bookmarks: &[Bookmark]) -> Self {
+        let mut blocks = vec![
+            Block::Heading {
+                level: 1,
+                spans: vec![plain_span("Ferro Browser")],
+            },
+            Block::Paragraph {
+                spans: vec![
+                    Span {
+                        text: "Ultra-lightweight Dual-Engine Rust Browser  —  ".into(),
+                        bold: true,
+                        italic: false,
+                        code: false,
+                        href: None,
+                    },
+                    plain_span("Lite Mode uses ~12-30 MB RAM (zero Chromium). Switch to Full Mode anytime for YouTube, Gmail, and heavy JS apps."),
+                ],
+            },
+            Block::SearchForm {
+                action_url: "https://lite.duckduckgo.com/lite/".to_string(),
+                param_name: "q".to_string(),
+                placeholder: "Search DuckDuckGo Lite or type URL in address bar (Ctrl+L)...".to_string(),
+                button_label: "Search".to_string(),
+            },
+            Block::Divider,
+            Block::Heading {
+                level: 2,
+                spans: vec![plain_span("Quick Bookmarks")],
+            },
+        ];
+
+        for bm in bookmarks.iter().take(12) {
+            blocks.push(Block::ListItem {
+                bullet: "★".to_string(),
+                spans: vec![
+                    Span {
+                        text: bm.title.clone(),
+                        bold: true,
+                        italic: false,
+                        code: false,
+                        href: Some(bm.url.clone()),
+                    },
+                    plain_span(&format!("  —  {}", bm.url)),
+                ],
+            });
+        }
+
+        blocks.push(Block::Divider);
+        blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![plain_span("Internal Pages & Shortcuts")],
+        });
+        blocks.push(Block::ListItem {
+            bullet: "•".into(),
+            spans: vec![
+                link_span("Bookmarks (ferro://bookmarks)", "ferro://bookmarks"),
+                plain_span("   |   "),
+                link_span("History (ferro://history)", "ferro://history"),
+                plain_span("   |   "),
+                link_span("About & Specs (ferro://about)", "ferro://about"),
+            ],
+        });
+        blocks.push(Block::CodeBlock {
+            text: "Ctrl+T: New Tab   | Ctrl+W: Close Tab   | Ctrl+L: Address Bar\nCtrl+Shift+E: Toggle Lite / Full Engine | Ctrl+Shift+M: Trim RAM & Hibernate\nAlt+Left/Right: Back/Forward | F5: Reload | Ctrl+D: Bookmark".into(),
+        });
+
+        Self {
+            url: "ferro://home".to_string(),
+            title: "Ferro Home".to_string(),
+            blocks,
+            load_ms: 0,
+            bytes_read: 0,
+            status_code: 200,
+        }
+    }
+
+    pub fn bookmarks_page(bookmarks: &[Bookmark]) -> Self {
+        let mut blocks = vec![
+            Block::Heading {
+                level: 1,
+                spans: vec![plain_span("Bookmarks")],
+            },
+            Block::Paragraph {
+                spans: vec![link_span("← Back to Ferro Home", "ferro://home")],
+            },
+            Block::Divider,
+        ];
+        if bookmarks.is_empty() {
+            blocks.push(Block::Paragraph {
+                spans: vec![plain_span("No bookmarks yet. Press Ctrl+D or click ★ on any page.")],
+            });
+        } else {
+            for bm in bookmarks {
+                blocks.push(Block::ListItem {
+                    bullet: "★".into(),
+                    spans: vec![
+                        link_span(&bm.title, &bm.url),
+                        plain_span(&format!("  ({})", bm.url)),
+                    ],
+                });
+            }
+        }
+        Self {
+            url: "ferro://bookmarks".into(),
+            title: "Bookmarks".into(),
+            blocks,
+            load_ms: 0,
+            bytes_read: 0,
+            status_code: 200,
+        }
+    }
+
+    pub fn history_page(history: &[HistoryEntry]) -> Self {
+        let mut blocks = vec![
+            Block::Heading {
+                level: 1,
+                spans: vec![plain_span("Browsing History")],
+            },
+            Block::Paragraph {
+                spans: vec![link_span("← Back to Ferro Home", "ferro://home")],
+            },
+            Block::Divider,
+        ];
+        if history.is_empty() {
+            blocks.push(Block::Paragraph {
+                spans: vec![plain_span("No browsing history recorded yet.")],
+            });
+        } else {
+            for item in history.iter().take(100) {
+                blocks.push(Block::ListItem {
+                    bullet: "•".into(),
+                    spans: vec![
+                        link_span(&item.title, &item.url),
+                        plain_span(&format!("  —  {}", item.url)),
+                    ],
+                });
+            }
+        }
+        Self {
+            url: "ferro://history".into(),
+            title: "History".into(),
+            blocks,
+            load_ms: 0,
+            bytes_read: 0,
+            status_code: 200,
+        }
+    }
+
+    pub fn about_page() -> Self {
+        Self {
+            url: "ferro://about".into(),
+            title: "About Ferro Browser".into(),
+            blocks: vec![
+                Block::Heading {
+                    level: 1,
+                    spans: vec![plain_span("About Ferro Browser v0.1")],
+                },
+                Block::Paragraph {
+                    spans: vec![link_span("← Back to Ferro Home", "ferro://home")],
+                },
+                Block::Divider,
+                Block::ListItem {
+                    bullet: "⚡".into(),
+                    spans: vec![plain_span("Lite Engine: 100% Native Rust + WinHTTP + Win32 GDI. Uses ~12-35 MB total RAM with zero background browser processes.")],
+                },
+                Block::ListItem {
+                    bullet: "🌐".into(),
+                    spans: vec![plain_span("Full Engine: Lazy shared WebView2 with low-end-device mode, V8 heap cap, native Rust Ad/Tracker Blocker, instant TrySuspend, and auto-hibernating tabs.")],
+                },
+                Block::ListItem {
+                    bullet: "💾".into(),
+                    spans: vec![plain_span("Disk Budget: Release binary < 5 MB + capped 16 MB disk cache / 8 MB media cache + auto-pruning at 55 MB to stay strictly under 100 MB.")],
+                },
+            ],
+            load_ms: 0,
+            bytes_read: 0,
+            status_code: 200,
+        }
+    }
+}
+
+fn plain_span(text: &str) -> Span {
+    Span {
+        text: text.to_string(),
+        bold: false,
+        italic: false,
+        code: false,
+        href: None,
+    }
+}
+
+fn link_span(text: &str, href: &str) -> Span {
+    Span {
+        text: text.to_string(),
+        bold: false,
+        italic: false,
+        code: false,
+        href: Some(href.to_string()),
+    }
+}
+
+/// Parse HTML or plain text into a clean semantic Document.
+pub fn parse_html(url: &str, html: &str, content_type: &str, status_code: u32, load_ms: u64, bytes_read: usize) -> Document {
+    if content_type.to_ascii_lowercase().starts_with("text/plain")
+        || content_type.to_ascii_lowercase().contains("json")
+    {
+        return Document {
+            url: url.to_string(),
+            title: url.to_string(),
+            blocks: vec![Block::CodeBlock {
+                text: html.chars().take(120_000).collect(),
+            }],
+            load_ms,
+            bytes_read,
+            status_code,
+        };
+    }
+
+    let mut parser = HtmlParser::new(url);
+    parser.parse(html);
+    parser.finish(status_code, load_ms, bytes_read)
+}
+
+struct HtmlParser {
+    base_url: String,
+    title: String,
+    blocks: Vec<Block>,
+    cur_spans: Vec<Span>,
+    cur_heading: Option<u8>,
+    in_title: bool,
+    in_pre: bool,
+    pre_buf: String,
+    in_quote: bool,
+    in_li: bool,
+    bold_depth: usize,
+    italic_depth: usize,
+    code_depth: usize,
+    href_stack: Vec<String>,
+    skip_tag: Option<String>,
+    saw_js_required_hint: bool,
+    total_text_chars: usize,
+    // Simple form capture for search boxes (e.g., DuckDuckGo Lite, Wikipedia)
+    cur_form_action: Option<String>,
+    captured_form: bool,
+}
+
+impl HtmlParser {
+    fn new(base_url: &str) -> Self {
+        Self {
+            base_url: base_url.to_string(),
+            title: String::new(),
+            blocks: Vec::new(),
+            cur_spans: Vec::new(),
+            cur_heading: None,
+            in_title: false,
+            in_pre: false,
+            pre_buf: String::new(),
+            in_quote: false,
+            in_li: false,
+            bold_depth: 0,
+            italic_depth: 0,
+            code_depth: 0,
+            href_stack: Vec::new(),
+            skip_tag: None,
+            saw_js_required_hint: false,
+            total_text_chars: 0,
+            cur_form_action: None,
+            captured_form: false,
+        }
+    }
+
+    fn parse(&mut self, input: &str) {
+        let bytes = input.as_bytes();
+        let mut i = 0;
+        let len = bytes.len();
+
+        while i < len {
+            if bytes[i] == b'<' {
+                // Comment
+                if input[i..].starts_with("<!--") {
+                    if let Some(end) = input[i + 4..].find("-->") {
+                        i += 4 + end + 3;
+                    } else {
+                        break;
+                    }
+                    continue;
+                }
+                // DOCTYPE or processing instruction
+                if input[i..].starts_with("<!") || input[i..].starts_with("<?") {
+                    if let Some(end) = input[i..].find('>') {
+                        i += end + 1;
+                    } else {
+                        break;
+                    }
+                    continue;
+                }
+
+                // Find closing '>' respecting quotes
+                let tag_end = find_tag_end(input, i + 1);
+                let Some(end_idx) = tag_end else {
+                    break;
+                };
+                let raw_tag = &input[i + 1..end_idx];
+                i = end_idx + 1;
+                self.handle_tag(raw_tag);
+            } else {
+                let next_lt = input[i..].find('<').map(|p| i + p).unwrap_or(len);
+                let raw_text = &input[i..next_lt];
+                i = next_lt;
+                self.handle_text(raw_text);
+            }
+        }
+
+        self.flush_block();
+    }
+
+    fn handle_tag(&mut self, raw_tag: &str) {
+        let trimmed = raw_tag.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let is_closing = trimmed.starts_with('/');
+        let body = if is_closing {
+            trimmed[1..].trim()
+        } else {
+            trimmed.trim_end_matches('/').trim()
+        };
+
+        let mut parts = body.splitn(2, |c: char| c.is_ascii_whitespace() || c == '/');
+        let tag_name = parts.next().unwrap_or("").to_ascii_lowercase();
+        let attrs_str = parts.next().unwrap_or("");
+
+        // Inside skipped raw-text container (<script>, <style>, <svg>, <template>, <noscript>)
+        if let Some(ref skipping) = self.skip_tag {
+            if is_closing && &tag_name == skipping {
+                self.skip_tag = None;
+            }
+            return;
+        }
+
+        if is_closing {
+            match tag_name.as_str() {
+                "title" => self.in_title = false,
+                "pre" => {
+                    if self.in_pre {
+                        self.in_pre = false;
+                        let code = self.pre_buf.trim().to_string();
+                        self.pre_buf.clear();
+                        if !code.is_empty() {
+                            self.blocks.push(Block::CodeBlock { text: code });
+                        }
+                    }
+                }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    self.flush_block();
+                    self.cur_heading = None;
+                }
+                "p" | "div" | "section" | "article" | "main" | "header" | "footer" | "tr" | "table" => {
+                    self.flush_block();
+                }
+                "blockquote" => {
+                    self.flush_block();
+                    self.in_quote = false;
+                }
+                "li" => {
+                    self.flush_block();
+                    self.in_li = false;
+                }
+                "b" | "strong" => self.bold_depth = self.bold_depth.saturating_sub(1),
+                "i" | "em" => self.italic_depth = self.italic_depth.saturating_sub(1),
+                "code" | "kbd" | "samp" => self.code_depth = self.code_depth.saturating_sub(1),
+                "a" => {
+                    self.href_stack.pop();
+                }
+                "form" => {
+                    self.cur_form_action = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Opening tag
+        match tag_name.as_str() {
+            "script" | "style" | "svg" | "template" | "iframe" | "canvas" => {
+                self.skip_tag = Some(tag_name);
+            }
+            "noscript" => {
+                self.saw_js_required_hint = true;
+                self.skip_tag = Some(tag_name);
+            }
+            "title" => {
+                self.in_title = true;
+                self.title.clear();
+            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                self.flush_block();
+                self.cur_heading = tag_name.as_bytes()[1].checked_sub(b'0');
+            }
+            "p" | "div" | "section" | "article" | "main" | "header" | "footer" | "tr" => {
+                self.flush_block();
+            }
+            "blockquote" => {
+                self.flush_block();
+                self.in_quote = true;
+            }
+            "li" => {
+                self.flush_block();
+                self.in_li = true;
+            }
+            "pre" => {
+                self.flush_block();
+                self.in_pre = true;
+                self.pre_buf.clear();
+            }
+            "hr" => {
+                self.flush_block();
+                self.blocks.push(Block::Divider);
+            }
+            "br" => {
+                if self.in_pre {
+                    self.pre_buf.push('\n');
+                } else {
+                    self.flush_block();
+                }
+            }
+            "b" | "strong" => self.bold_depth += 1,
+            "i" | "em" => self.italic_depth += 1,
+            "code" | "kbd" | "samp" => self.code_depth += 1,
+            "a" => {
+                if let Some(href) = extract_attr(attrs_str, "href") {
+                    if let Some(resolved) = resolve_href(&self.base_url, &decode_entities(&href)) {
+                        self.href_stack.push(resolved);
+                    } else {
+                        self.href_stack.push(String::new());
+                    }
+                } else {
+                    self.href_stack.push(String::new());
+                }
+            }
+            "img" => {
+                if let Some(alt) = extract_attr(attrs_str, "alt") {
+                    let clean = decode_entities(&alt).trim().to_string();
+                    if !clean.is_empty() && clean.len() <= 80 {
+                        self.push_span(&format!("[img: {clean}] "));
+                    }
+                }
+            }
+            "form" => {
+                let action = extract_attr(attrs_str, "action")
+                    .map(|a| decode_entities(&a))
+                    .and_then(|a| resolve_href(&self.base_url, &a))
+                    .unwrap_or_else(|| self.base_url.clone());
+                self.cur_form_action = Some(action);
+            }
+            "input" => {
+                if !self.captured_form {
+                    let itype = extract_attr(attrs_str, "type")
+                        .unwrap_or_else(|| "text".into())
+                        .to_ascii_lowercase();
+                    if matches!(itype.as_str(), "text" | "search" | "") {
+                        if let Some(name) = extract_attr(attrs_str, "name") {
+                            let action_url = self
+                                .cur_form_action
+                                .clone()
+                                .unwrap_or_else(|| self.base_url.clone());
+                            let placeholder = extract_attr(attrs_str, "placeholder")
+                                .map(|p| decode_entities(&p))
+                                .filter(|p| !p.is_empty())
+                                .unwrap_or_else(|| format!("Search ({name})..."));
+                            self.flush_block();
+                            self.blocks.push(Block::SearchForm {
+                                action_url,
+                                param_name: name,
+                                placeholder,
+                                button_label: "Go".into(),
+                            });
+                            self.captured_form = true;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_text(&mut self, raw: &str) {
+        if self.skip_tag.is_some() {
+            return;
+        }
+        let decoded = decode_entities(raw);
+        if self.in_title {
+            self.title.push_str(&decoded);
+            return;
+        }
+        if self.in_pre {
+            if self.pre_buf.len() < 16_000 {
+                self.pre_buf.push_str(&decoded);
+            }
+            return;
+        }
+        let collapsed = collapse_ws(&decoded);
+        if collapsed.is_empty() {
+            return;
+        }
+        if collapsed == " " && self.cur_spans.is_empty() {
+            return;
+        }
+        self.total_text_chars += collapsed.len();
+        self.push_span(&collapsed);
+    }
+
+    fn push_span(&mut self, text: &str) {
+        if self.blocks.len() > 1500 {
+            return; // Protect RAM on pathological pages
+        }
+        let href = self
+            .href_stack
+            .last()
+            .filter(|h| !h.is_empty())
+            .cloned();
+        let bold = self.bold_depth > 0;
+        let italic = self.italic_depth > 0;
+        let code = self.code_depth > 0;
+
+        if let Some(last) = self.cur_spans.last_mut() {
+            if last.bold == bold && last.italic == italic && last.code == code && last.href == href {
+                if !(last.text.ends_with(' ') && text.starts_with(' ')) {
+                    last.text.push_str(text);
+                } else {
+                    last.text.push_str(&text[1..]);
+                }
+                return;
+            }
+        }
+        self.cur_spans.push(Span {
+            text: text.to_string(),
+            bold,
+            italic,
+            code,
+            href,
+        });
+    }
+
+    fn flush_block(&mut self) {
+        if self.cur_spans.is_empty() {
+            return;
+        }
+        // Trim leading/trailing whitespace on block boundaries
+        if let Some(first) = self.cur_spans.first_mut() {
+            let trimmed = first.text.trim_start().to_string();
+            first.text = trimmed;
+        }
+        if let Some(last) = self.cur_spans.last_mut() {
+            let trimmed = last.text.trim_end().to_string();
+            last.text = trimmed;
+        }
+        self.cur_spans.retain(|s| !s.text.is_empty());
+        if self.cur_spans.is_empty() {
+            return;
+        }
+
+        let spans = std::mem::take(&mut self.cur_spans);
+        if let Some(level) = self.cur_heading {
+            self.blocks.push(Block::Heading { level, spans });
+        } else if self.in_quote {
+            self.blocks.push(Block::Quote { spans });
+        } else if self.in_li {
+            self.blocks.push(Block::ListItem {
+                bullet: "•".into(),
+                spans,
+            });
+        } else {
+            self.blocks.push(Block::Paragraph { spans });
+        }
+    }
+
+    fn finish(mut self, status_code: u32, load_ms: u64, bytes_read: usize) -> Document {
+        let title = collapse_ws(&self.title).trim().to_string();
+        let title = if title.is_empty() {
+            self.base_url.clone()
+        } else {
+            title
+        };
+
+        // If page looks like a JS SPA shell (very little rendered text + noscript hint), add top banner
+        if self.total_text_chars < 180 && (self.saw_js_required_hint || self.blocks.len() < 3) {
+            self.blocks.insert(
+                0,
+                Block::ActionBanner {
+                    message: "This site relies on JavaScript for full content. Click to switch this tab to Full WebView2 Engine.".into(),
+                    button_label: "Open in Full Mode".into(),
+                    action: BannerAction::SwitchToFull,
+                },
+            );
+        }
+
+        Document {
+            url: self.base_url,
+            title,
+            blocks: self.blocks,
+            load_ms,
+            bytes_read,
+            status_code,
+        }
+    }
+}
+
+fn find_tag_end(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_attr(attrs: &str, name: &str) -> Option<String> {
+    let bytes = attrs.as_bytes();
+    let mut i = 0;
+    let len = bytes.len();
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let key_start = i;
+        while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' && bytes[i] != b'/' {
+            i += 1;
+        }
+        let key = &attrs[key_start..i];
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < len && bytes[i] == b'=' {
+            i += 1;
+            while i < len && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let val = if i < len && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                i += 1;
+                let v_start = i;
+                while i < len && bytes[i] != q {
+                    i += 1;
+                }
+                let v = &attrs[v_start..i];
+                if i < len {
+                    i += 1;
+                }
+                v
+            } else {
+                let v_start = i;
+                while i < len && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                &attrs[v_start..i]
+            };
+            if key.eq_ignore_ascii_case(name) {
+                return Some(val.to_string());
+            }
+        } else if i < len {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn collapse_ws(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_ws = false;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    out
+}
+
+pub fn decode_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch != '&' {
+            out.push(ch);
+            continue;
+        }
+        let rest = &input[idx + 1..];
+        if let Some(semi) = rest.find(';') {
+            if semi > 0 && semi <= 12 {
+                let ent = &rest[..semi];
+                if let Some(decoded) = decode_single_entity(ent) {
+                    out.push(decoded);
+                    let target = idx + 1 + semi + 1;
+                    while let Some(&(next_i, _)) = chars.peek() {
+                        if next_i < target {
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push('&');
+    }
+    out
+}
+
+fn decode_single_entity(ent: &str) -> Option<char> {
+    if let Some(hex) = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X")) {
+        return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+    }
+    if let Some(dec) = ent.strip_prefix('#') {
+        return dec.parse::<u32>().ok().and_then(char::from_u32);
+    }
+    match ent {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        "mdash" => Some('—'),
+        "ndash" => Some('–'),
+        "hellip" => Some('…'),
+        "copy" => Some('©'),
+        "reg" => Some('®'),
+        "trade" => Some('™'),
+        "bull" => Some('•'),
+        "middot" => Some('·'),
+        "laquo" => Some('«'),
+        "raquo" => Some('»'),
+        "lsquo" => Some('‘'),
+        "rsquo" => Some('’'),
+        "ldquo" => Some('“'),
+        "rdquo" => Some('”'),
+        "rarr" => Some('→'),
+        "larr" => Some('←'),
+        "times" => Some('×'),
+        "divide" => Some('÷'),
+        "euro" => Some('€'),
+        "pound" => Some('£'),
+        "yen" => Some('¥'),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_entities_and_thai() {
+        assert_eq!(decode_entities("Rust &amp; &#x0E44;&#3607;&#3618; &mdash; fast"), "Rust & ไทย — fast");
+    }
+
+    #[test]
+    fn test_parse_html_blocks_and_links() {
+        let html = r#"<html><head><title>Test &amp; Page</title><script>var x=1;</script></head>
+        <body><h1>Hello World</h1><p>Visit <a href="/docs">Docs</a> now.</p>
+        <form action="/search"><input type="text" name="q" placeholder="Find"></form></body></html>"#;
+        let doc = parse_html("https://example.com/", html, "text/html", 200, 12, html.len());
+        assert_eq!(doc.title, "Test & Page");
+        assert!(doc.blocks.iter().any(|b| matches!(b, Block::Heading { level: 1, .. })));
+        assert!(doc.blocks.iter().any(|b| matches!(b, Block::SearchForm { param_name, .. } if param_name == "q")));
+        let has_resolved_link = doc.blocks.iter().any(|b| {
+            if let Block::Paragraph { spans } = b {
+                spans.iter().any(|s| s.href.as_deref() == Some("https://example.com/docs"))
+            } else {
+                false
+            }
+        });
+        assert!(has_resolved_link);
+    }
+}
