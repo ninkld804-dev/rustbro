@@ -8,12 +8,13 @@ use std::time::Instant;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CLEARTYPE_QUALITY, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
     CreatePen, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, HBRUSH, HDC,
-    HFONT, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY,
-    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
+    HBRUSH, HDC, HFONT, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, PS_SOLID, RoundRect,
+    SRCCOPY, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::EM_SETSEL;
@@ -75,24 +76,28 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
 }
 
-const COL_CHROME_BG: COLORREF = rgb(11, 17, 32);     // #0B1120
-const COL_TOOLBAR_BG: COLORREF = rgb(17, 24, 39);    // #111827
-const COL_TAB_ACTIVE: COLORREF = rgb(30, 41, 59);    // #1E293B
-const COL_TAB_IDLE: COLORREF = rgb(17, 24, 39);      // #111827
-const COL_BTN_BG: COLORREF = rgb(30, 41, 59);        // #1E293B
-const COL_BTN_HOVER: COLORREF = rgb(51, 65, 85);     // #334155
-const COL_ADDR_BG: COLORREF = rgb(24, 33, 52);       // #182134
-const COL_BORDER: COLORREF = rgb(51, 65, 85);        // #334155
-const COL_TEXT: COLORREF = rgb(226, 232, 240);       // #E2E8F0
-const COL_TEXT_BRIGHT: COLORREF = rgb(248, 250, 252);// #F8FAFC
-const COL_MUTED: COLORREF = rgb(148, 163, 184);      // #94A3B8
-const COL_LITE_PILL: COLORREF = rgb(6, 95, 70);      // emerald-800
-const COL_FULL_PILL: COLORREF = rgb(3, 105, 161);    // sky-700
-const COL_SHIELD_ON: COLORREF = rgb(49, 46, 129);    // indigo-900
-const COL_SHIELD_OFF: COLORREF = rgb(63, 63, 70);    // zinc-700
-const COL_GOLD: COLORREF = rgb(251, 191, 36);        // amber-400
-const COL_WARN_RED: COLORREF = rgb(248, 113, 113);   // red-400
-const COL_GOOD_GREEN: COLORREF = rgb(52, 211, 153);  // emerald-400
+// Google Chrome Material You Dark palette
+const COL_CHROME_BG: COLORREF = rgb(32, 33, 36);     // #202124 Tab strip & omnibox
+const COL_TOOLBAR_BG: COLORREF = rgb(53, 54, 58);    // #35363A Seamless active tab + toolbar
+const COL_TAB_ACTIVE: COLORREF = rgb(53, 54, 58);    // #35363A Merges with toolbar
+const COL_TAB_HOVER: COLORREF = rgb(45, 46, 50);     // #2D2E32 Soft inactive tab hover
+const COL_BTN_HOVER: COLORREF = rgb(72, 74, 80);     // #484A50 Circular icon hover
+const COL_ADDR_BG: COLORREF = rgb(32, 33, 36);       // #202124 Pill omnibox fill
+const COL_BORDER: COLORREF = rgb(75, 78, 84);        // #4B4E54 Subtle separator
+const COL_DIVIDER: COLORREF = rgb(60, 64, 67);       // #3C4043 Hairline
+const COL_TEXT: COLORREF = rgb(232, 234, 237);       // #E8EAED Chrome primary text
+const COL_TEXT_BRIGHT: COLORREF = rgb(255, 255, 255);// #FFFFFF Crisp white
+const COL_MUTED: COLORREF = rgb(154, 160, 166);      // #9AA0A6 Secondary icons/text
+const COL_DISABLED: COLORREF = rgb(105, 109, 115);   // #696D73 Disabled arrow
+const COL_LITE_PILL: COLORREF = rgb(30, 70, 53);     // Soft Google Green pill
+const COL_LITE_TEXT: COLORREF = rgb(129, 201, 149);  // #81C995
+const COL_FULL_PILL: COLORREF = rgb(29, 58, 95);     // Soft Google Blue pill
+const COL_FULL_TEXT: COLORREF = rgb(138, 180, 248);  // #8AB4F8
+const COL_SHIELD_ON: COLORREF = rgb(44, 52, 84);     // Soft indigo chip
+const COL_SHIELD_OFF: COLORREF = rgb(66, 68, 74);
+const COL_GOLD: COLORREF = rgb(251, 188, 5);         // Google Yellow star
+const COL_WARN_RED: COLORREF = rgb(242, 139, 130);   // Google Red soft
+const COL_GOOD_GREEN: COLORREF = rgb(129, 201, 149); // Google Green soft
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMode {
@@ -143,7 +148,7 @@ impl Tab {
             id,
             mode: EngineMode::Lite,
             url: "ferro://home".to_string(),
-            title: "Ferro Home".to_string(),
+            title: "New Tab".to_string(),
             loading: false,
             fetch_seq: 0,
             lite_doc: doc,
@@ -326,11 +331,11 @@ impl BrowserApp {
     }
 
     fn tab_bar_h(&self) -> i32 {
-        (34.0 * self.dpi_scale).round() as i32
+        (38.0 * self.dpi_scale).round() as i32
     }
 
     fn nav_bar_h(&self) -> i32 {
-        (42.0 * self.dpi_scale).round() as i32
+        (44.0 * self.dpi_scale).round() as i32
     }
 
     fn chrome_h(&self) -> i32 {
@@ -353,6 +358,14 @@ impl BrowserApp {
     fn on_create(&mut self, hwnd: HWND) {
         self.hwnd = hwnd;
         unsafe {
+            // Enable native Windows 10/11 Dark Title Bar to seamlessly match Chrome Dark chrome
+            let dark: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark as *const u32 as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
             let dpi = GetDpiForWindow(hwnd);
             self.dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
 
@@ -427,17 +440,18 @@ impl BrowserApp {
         // Left navigation buttons: Back, Forward, Reload, Home
         let left_end = pad + (btn_w + (4.0 * s) as i32) * 4 + (4.0 * s) as i32;
 
-        // Right action pills: Bookmark, Menu, Engine Pill, AdBlock Pill, Trim RAM Pill
-        let trim_w = (68.0 * s) as i32;
-        let ad_w = (66.0 * s) as i32;
-        let eng_w = (74.0 * s) as i32;
+        // Right action pills: Engine, Shield, Trim, Menu (Bookmark star sits inside right edge of omnibox!)
         let menu_w = (30.0 * s) as i32;
-        let star_w = (30.0 * s) as i32;
+        let trim_w = (58.0 * s) as i32;
+        let ad_w = (56.0 * s) as i32;
+        let eng_w = (68.0 * s) as i32;
         let gap = (6.0 * s) as i32;
-        let right_total = star_w + menu_w + eng_w + ad_w + trim_w + gap * 5 + pad;
+        let right_total = menu_w + trim_w + ad_w + eng_w + gap * 4 + pad;
 
-        let addr_x = left_end + (8.0 * s) as i32;
-        let addr_w = (self.client_w - left_end - right_total - (16.0 * s) as i32).max(120);
+        let pill_left = left_end + (6.0 * s) as i32;
+        let pill_right = (self.client_w - right_total - (6.0 * s) as i32).max(pill_left + 160);
+        let addr_x = pill_left + (30.0 * s) as i32; // room for left lock/mode icon
+        let addr_w = (pill_right - addr_x - (34.0 * s) as i32).max(80); // room for right ★ star inside pill
         let edit_h = (20.0 * s) as i32;
         let edit_y = tab_h + (nav_h - edit_h) / 2;
 
@@ -550,20 +564,18 @@ impl BrowserApp {
             bx += btn_w + (4.0 * s) as i32;
         }
 
-        // Right toolbar pills (from right edge leftward)
-        let trim_w = (68.0 * s) as i32;
-        let ad_w = (66.0 * s) as i32;
-        let eng_w = (74.0 * s) as i32;
+        // Right toolbar chips (Chrome order: Engine, Shield, Trim, ⋮ Menu) + ★ inside right edge of omnibox
         let menu_w = (30.0 * s) as i32;
-        let star_w = (30.0 * s) as i32;
+        let trim_w = (58.0 * s) as i32;
+        let ad_w = (56.0 * s) as i32;
+        let eng_w = (68.0 * s) as i32;
 
         let mut rx = self.client_w - pad;
         for (w_px, hit, tip) in [
+            (menu_w, ChromeHit::Menu, "Customize and control Ferro (Bookmarks, History, Zoom)"),
             (trim_w, ChromeHit::TrimRam, "Hibernate idle tabs & trim RAM (Ctrl+Shift+M)"),
             (ad_w, ChromeHit::ToggleAdblock, "Toggle Native Ad & Tracker Blocker"),
             (eng_w, ChromeHit::ToggleEngine, "Toggle Lite Engine (<=40MB RAM) / Full WebView2 (Ctrl+Shift+E)"),
-            (menu_w, ChromeHit::Menu, "Bookmarks, History, Zoom & Cache Menu"),
-            (star_w, ChromeHit::Bookmark, "Bookmark Page (Ctrl+D)"),
         ] {
             self.chrome_hits.push(ChromeButtonRect {
                 rect: RECT {
@@ -577,6 +589,21 @@ impl BrowserApp {
             });
             rx -= w_px + gap;
         }
+
+        // Bookmark ★ star sits cleanly inside the right edge of the Chrome pill omnibox
+        let star_d = (26.0 * s) as i32;
+        let star_right = rx - (10.0 * s) as i32;
+        let star_y = btn_y + (btn_h - star_d) / 2;
+        self.chrome_hits.push(ChromeButtonRect {
+            rect: RECT {
+                left: star_right - star_d,
+                top: star_y,
+                right: star_right,
+                bottom: star_y + star_d,
+            },
+            hit: ChromeHit::Bookmark,
+            tooltip: "Bookmark this tab (Ctrl+D)",
+        });
     }
 
     fn invalidate(&self) {
@@ -1570,11 +1597,11 @@ impl BrowserApp {
             // 1. Tab bar background
             fill_rect_col(hdc, 0, 0, self.client_w, tab_h, COL_CHROME_BG);
 
-            // 2. Navigation toolbar background
+            // 2. Navigation toolbar background (#35363A — merges seamlessly with active Chrome tab)
             fill_rect_col(hdc, 0, tab_h, self.client_w, chrome_h, COL_TOOLBAR_BG);
-            draw_hline(hdc, 0, self.client_w, chrome_h - 1, COL_BORDER);
+            draw_hline(hdc, 0, self.client_w, chrome_h - 1, COL_DIVIDER);
 
-            // 3. Address bar rounded container behind native EDIT control
+            // 3. Google Chrome stadium-pill Omnibox behind native EDIT control
             let mut edit_rc = RECT::default();
             if !self.addr_edit.is_invalid() {
                 let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.addr_edit, &mut edit_rc);
@@ -1588,19 +1615,37 @@ impl BrowserApp {
                 };
                 let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut tl);
                 let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut br);
-                draw_rounded(
+                let pill_l = tl.x - (30.0 * s) as i32;
+                let pill_t = tab_h + (6.0 * s) as i32;
+                let pill_r = br.x + (34.0 * s) as i32;
+                let pill_b = chrome_h - (6.0 * s) as i32;
+                let pill_h = (pill_b - pill_t).max(20);
+                draw_rounded(hdc, pill_l, pill_t, pill_r, pill_b, COL_ADDR_BG, COL_BORDER, pill_h);
+
+                // Left security/engine icon inside omnibox
+                let active_url = &self.tabs[self.active_tab].url;
+                let (badge, badge_col) = if active_url.starts_with("https://") {
+                    ("🔒", COL_GOOD_GREEN)
+                } else if active_url.starts_with("ferro://") {
+                    ("🔍", COL_MUTED)
+                } else {
+                    ("⚡", COL_MUTED)
+                };
+                draw_centered(
                     hdc,
-                    tl.x - (10.0 * s) as i32,
-                    tl.y - (5.0 * s) as i32,
-                    br.x + (10.0 * s) as i32,
-                    br.y + (5.0 * s) as i32,
-                    COL_ADDR_BG,
-                    COL_BORDER,
-                    12,
+                    self.ui_font_small,
+                    badge_col,
+                    badge,
+                    RECT {
+                        left: pill_l + (6.0 * s) as i32,
+                        top: pill_t,
+                        right: tl.x - (2.0 * s) as i32,
+                        bottom: pill_b,
+                    },
                 );
             }
 
-            // 4. Draw Tabs and Buttons from hitboxes
+            // 4. Draw Chrome Tabs and Borderless Circular / Pill Controls
             let active_idx = self.active_tab;
             let active_mode = self.tabs[active_idx].mode;
             let active_loading = self.tabs[active_idx].loading;
@@ -1609,20 +1654,46 @@ impl BrowserApp {
             let is_bm = self.storage.is_bookmarked(&self.tabs[active_idx].url);
             let ad_on = adblock::is_enabled();
 
-            // First pass: draw tabs & toolbar buttons (non-TabClose)
             for b in &self.chrome_hits {
                 let hovered = self.hovered_chrome == Some(b.hit);
                 match b.hit {
                     ChromeHit::Tab(i) => {
                         let is_act = i == active_idx;
-                        let bg = if is_act {
-                            COL_TAB_ACTIVE
+                        if is_act {
+                            // Seamless Chrome active tab: rounded top corners, flat bottom merging into toolbar
+                            draw_rounded(
+                                hdc,
+                                b.rect.left,
+                                b.rect.top + (2.0 * s) as i32,
+                                b.rect.right,
+                                tab_h + (1.0 * s) as i32,
+                                COL_TAB_ACTIVE,
+                                COL_TAB_ACTIVE,
+                                14,
+                            );
+                            fill_rect_col(
+                                hdc,
+                                b.rect.left,
+                                tab_h - (8.0 * s) as i32,
+                                b.rect.right,
+                                tab_h + (1.0 * s) as i32,
+                                COL_TAB_ACTIVE,
+                            );
                         } else if hovered {
-                            COL_BTN_HOVER
-                        } else {
-                            COL_TAB_IDLE
-                        };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom + 4, bg, COL_BORDER, 8);
+                            draw_rounded(
+                                hdc,
+                                b.rect.left,
+                                b.rect.top + (3.0 * s) as i32,
+                                b.rect.right,
+                                tab_h - (3.0 * s) as i32,
+                                COL_TAB_HOVER,
+                                COL_TAB_HOVER,
+                                12,
+                            );
+                        } else if i + 1 != active_idx {
+                            // Subtle vertical Chrome tab divider
+                            draw_vline(hdc, b.rect.right + (1.0 * s) as i32, b.rect.top + (8.0 * s) as i32, tab_h - (8.0 * s) as i32, COL_DIVIDER);
+                        }
                         if let Some(t) = self.tabs.get(i) {
                             let badge = if t.hibernated {
                                 "💤 "
@@ -1637,77 +1708,88 @@ impl BrowserApp {
                                 if is_act { self.ui_font_bold } else { self.ui_font_small },
                                 if is_act { COL_TEXT_BRIGHT } else { COL_MUTED },
                                 &label,
-                                b.rect.left + (8.0 * s) as i32,
-                                b.rect.top,
-                                (b.rect.right - b.rect.left - (28.0 * s) as i32).max(20),
-                                b.rect.bottom - b.rect.top,
+                                b.rect.left + (10.0 * s) as i32,
+                                b.rect.top + (2.0 * s) as i32,
+                                (b.rect.right - b.rect.left - (30.0 * s) as i32).max(20),
+                                b.rect.bottom - b.rect.top - (2.0 * s) as i32,
                                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
                             );
                         }
                     }
                     ChromeHit::TabClose(_) => {}
                     ChromeHit::NewTab => {
-                        let bg = if hovered { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, COL_TEXT_BRIGHT, "+", b.rect);
+                        if hovered {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, COL_TEXT, "+", b.rect);
                     }
                     ChromeHit::Back => {
-                        let bg = if hovered && can_back { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, if can_back { COL_TEXT_BRIGHT } else { COL_BORDER }, "←", b.rect);
+                        if hovered && can_back {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, if can_back { COL_TEXT } else { COL_DISABLED }, "←", b.rect);
                     }
                     ChromeHit::Forward => {
-                        let bg = if hovered && can_fwd { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, if can_fwd { COL_TEXT_BRIGHT } else { COL_BORDER }, "→", b.rect);
+                        if hovered && can_fwd {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, if can_fwd { COL_TEXT } else { COL_DISABLED }, "→", b.rect);
                     }
                     ChromeHit::ReloadOrStop => {
-                        let bg = if hovered { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, COL_TEXT_BRIGHT, if active_loading { "✕" } else { "↻" }, b.rect);
+                        if hovered {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, COL_TEXT, if active_loading { "✕" } else { "↻" }, b.rect);
                     }
                     ChromeHit::Home => {
-                        let bg = if hovered { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, COL_TEXT_BRIGHT, "⌂", b.rect);
+                        if hovered {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, COL_TEXT, "⌂", b.rect);
                     }
                     ChromeHit::Bookmark => {
-                        let bg = if hovered { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, if is_bm { COL_GOLD } else { COL_MUTED }, "★", b.rect);
+                        if hovered {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, if is_bm { COL_GOLD } else { COL_MUTED }, if is_bm { "★" } else { "☆" }, b.rect);
                     }
                     ChromeHit::Menu => {
-                        let bg = if hovered { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 6);
-                        draw_centered(hdc, self.ui_font_bold, COL_TEXT_BRIGHT, "☰", b.rect);
+                        if hovered {
+                            draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
+                        }
+                        draw_centered(hdc, self.ui_font_bold, COL_TEXT, "⋮", b.rect);
                     }
                     ChromeHit::ToggleEngine => {
-                        let (bg, lbl) = match active_mode {
-                            EngineMode::Lite => (COL_LITE_PILL, "⚡ Lite"),
-                            EngineMode::Full => (COL_FULL_PILL, "🌐 Full"),
+                        let (bg, fg, lbl) = match active_mode {
+                            EngineMode::Lite => (COL_LITE_PILL, COL_LITE_TEXT, "⚡ Lite"),
+                            EngineMode::Full => (COL_FULL_PILL, COL_FULL_TEXT, "🌐 Full"),
                         };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 8);
-                        draw_centered(hdc, self.ui_font_bold, COL_TEXT_BRIGHT, lbl, b.rect);
+                        let h = b.rect.bottom - b.rect.top;
+                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, bg, h);
+                        draw_centered(hdc, self.ui_font_bold, fg, lbl, b.rect);
                     }
                     ChromeHit::ToggleAdblock => {
                         let bg = if ad_on { COL_SHIELD_ON } else { COL_SHIELD_OFF };
-                        let lbl = if ad_on { "🛡 ON" } else { "🛡 OFF" };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 8);
-                        draw_centered(hdc, self.ui_font_small, COL_TEXT_BRIGHT, lbl, b.rect);
+                        let fg = if ad_on { COL_FULL_TEXT } else { COL_MUTED };
+                        let lbl = if ad_on { "🛡 ON" } else { "🛡" };
+                        let h = b.rect.bottom - b.rect.top;
+                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, bg, h);
+                        draw_centered(hdc, self.ui_font_small, fg, lbl, b.rect);
                     }
                     ChromeHit::TrimRam => {
-                        let bg = if hovered { COL_BTN_HOVER } else { COL_BTN_BG };
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, 8);
-                        draw_centered(hdc, self.ui_font_small, COL_TEXT_BRIGHT, "🧹 Trim", b.rect);
+                        let bg = if hovered { COL_BTN_HOVER } else { COL_ADDR_BG };
+                        let h = b.rect.bottom - b.rect.top;
+                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, bg, COL_BORDER, h);
+                        draw_centered(hdc, self.ui_font_small, COL_TEXT, "🧹 Trim", b.rect);
                     }
                 }
             }
-            // Second pass: draw tab close '×' icons on top of tabs
+            // Second pass: circular tab close '×' icons on top of tabs
             for b in &self.chrome_hits {
                 if let ChromeHit::TabClose(_) = b.hit {
                     let hovered = self.hovered_chrome == Some(b.hit);
                     if hovered {
-                        draw_rounded(hdc, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom, COL_BTN_HOVER, COL_BORDER, 4);
+                        draw_circle_rc(hdc, b.rect, COL_BTN_HOVER);
                     }
                     draw_centered(hdc, self.ui_font_small, if hovered { COL_WARN_RED } else { COL_MUTED }, "×", b.rect);
                 }
@@ -1746,7 +1828,7 @@ impl BrowserApp {
             SetBkMode(bot_dc, TRANSPARENT);
 
             fill_rect_col(bot_dc, 0, 0, w, status_h, COL_CHROME_BG);
-            draw_hline(bot_dc, 0, w, 0, COL_BORDER);
+            draw_hline(bot_dc, 0, w, 0, COL_DIVIDER);
 
             let total_ram = self.mem_snap.total_private_mb();
             let host_ram = self.mem_snap.host_private_mb();
@@ -2214,6 +2296,36 @@ unsafe fn draw_hline(hdc: HDC, x1: i32, x2: i32, y: i32, col: COLORREF) {
         let _ = MoveToEx(hdc, x1, y, None);
         let _ = LineTo(hdc, x2, y);
         SelectObject(hdc, old);
+        let _ = DeleteObject(pen);
+    }
+}
+
+unsafe fn draw_vline(hdc: HDC, x: i32, y1: i32, y2: i32, col: COLORREF) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, col);
+        let old = SelectObject(hdc, pen);
+        let _ = MoveToEx(hdc, x, y1, None);
+        let _ = LineTo(hdc, x, y2);
+        SelectObject(hdc, old);
+        let _ = DeleteObject(pen);
+    }
+}
+
+unsafe fn draw_circle_rc(hdc: HDC, rc: RECT, fill: COLORREF) {
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    let d = w.min(h);
+    let x = rc.left + (w - d) / 2;
+    let y = rc.top + (h - d) / 2;
+    unsafe {
+        let br = CreateSolidBrush(fill);
+        let pen = CreatePen(PS_SOLID, 1, fill);
+        let ob = SelectObject(hdc, br);
+        let op = SelectObject(hdc, pen);
+        let _ = Ellipse(hdc, x, y, x + d, y + d);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        let _ = DeleteObject(br);
         let _ = DeleteObject(pen);
     }
 }

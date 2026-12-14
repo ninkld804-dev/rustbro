@@ -5,10 +5,10 @@
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CLEARTYPE_QUALITY, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
-    CreatePen, CreateSolidBrush, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, FW_NORMAL, FillRect, GetTextExtentPoint32W,
-    HBRUSH, HDC, HFONT, HPEN, LineTo, MoveToEx, PS_SOLID, RoundRect, SRCCOPY, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    CreatePen, CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, Ellipse, FW_BOLD,
+    FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC, HFONT, HPEN, LineTo, MoveToEx,
+    PS_SOLID, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_core::PCWSTR;
 
@@ -19,20 +19,22 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
 }
 
-const COL_BG: COLORREF = rgb(15, 23, 42);           // #0F172A slate-900
-const COL_SURFACE: COLORREF = rgb(30, 41, 59);      // #1E293B slate-800
-const COL_SURFACE_ALT: COLORREF = rgb(23, 37, 64);  // subtle navy card
-const COL_BORDER: COLORREF = rgb(51, 65, 85);       // #334155 slate-700
-const COL_TEXT: COLORREF = rgb(226, 232, 240);      // #E2E8F0 slate-200
-const COL_HEADING: COLORREF = rgb(248, 250, 252);   // #F8FAFC slate-50
-const COL_MUTED: COLORREF = rgb(148, 163, 184);     // #94A3B8 slate-400
-const COL_LINK: COLORREF = rgb(56, 189, 248);       // #38BDF8 sky-400
-const COL_LINK_HOVER: COLORREF = rgb(125, 211, 252);// #7DD3FC sky-300
-const COL_ACCENT: COLORREF = rgb(14, 165, 233);     // #0EA5E9 sky-500
-const COL_CODE_TEXT: COLORREF = rgb(167, 243, 208); // #A7F3D0 emerald-200
-const COL_QUOTE_BAR: COLORREF = rgb(56, 189, 248);
-const COL_SCROLL_TRACK: COLORREF = rgb(20, 30, 52);
-const COL_SCROLL_THUMB: COLORREF = rgb(71, 85, 105);
+// Google Chrome Material Dark palette
+const COL_BG: COLORREF = rgb(32, 33, 36);            // #202124 Chrome Dark
+const COL_SURFACE: COLORREF = rgb(48, 49, 52);       // #303134 Elevated pill / card
+const COL_SURFACE_ALT: COLORREF = rgb(41, 42, 45);   // #292A2D Code / Banner surface
+const COL_BORDER: COLORREF = rgb(95, 99, 104);       // #5F6368 Chrome subtle border
+const COL_DIVIDER: COLORREF = rgb(60, 64, 67);       // #3C4043 Hairline divider
+const COL_TEXT: COLORREF = rgb(232, 234, 237);       // #E8EAED Primary text
+const COL_HEADING: COLORREF = rgb(255, 255, 255);    // #FFFFFF Pure crisp heading
+const COL_MUTED: COLORREF = rgb(154, 160, 166);      // #9AA0A6 Secondary text
+const COL_LINK: COLORREF = rgb(138, 180, 248);       // #8AB4F8 Google Blue Dark-mode link
+const COL_LINK_HOVER: COLORREF = rgb(174, 203, 250); // #AECBFA Hover link
+const COL_ACCENT: COLORREF = rgb(26, 115, 232);      // #1A73E8 Google Blue button
+const COL_CODE_TEXT: COLORREF = rgb(129, 201, 149);  // #81C995 Google Green soft
+const COL_QUOTE_BAR: COLORREF = rgb(138, 180, 248);
+const COL_SCROLL_TRACK: COLORREF = rgb(32, 33, 36);
+const COL_SCROLL_THUMB: COLORREF = rgb(95, 99, 104);
 
 #[derive(Debug, Clone)]
 pub enum HitAction {
@@ -108,6 +110,8 @@ impl LiteViewState {
 }
 
 struct FontSet {
+    hero: HFONT,
+    tile_icon: HFONT,
     h1: HFONT,
     h2: HFONT,
     h3: HFONT,
@@ -124,6 +128,8 @@ impl FontSet {
         let s = |px: i32| -((px as f32 * dpi_scale).round() as i32);
         unsafe {
             Self {
+                hero: make_font("Segoe UI", s(58), FW_BOLD.0 as i32, false, false),
+                tile_icon: make_font("Segoe UI", s(20), FW_BOLD.0 as i32, false, false),
                 h1: make_font("Segoe UI", s(24), FW_BOLD.0 as i32, false, false),
                 h2: make_font("Segoe UI", s(19), FW_BOLD.0 as i32, false, false),
                 h3: make_font("Segoe UI", s(16), FW_BOLD.0 as i32, false, false),
@@ -142,6 +148,8 @@ impl Drop for FontSet {
     fn drop(&mut self) {
         unsafe {
             for f in [
+                self.hero,
+                self.tile_icon,
                 self.h1,
                 self.h2,
                 self.h3,
@@ -230,6 +238,117 @@ pub unsafe fn paint_lite_document(
 
         for block in &doc.blocks {
             match block {
+                Block::ChromeHero { subtitle } => {
+                    // Vertically spacious Google New Tab wordmark ("Ferro" in Google 4-color palette)
+                    y += (44.0 * dpi_scale) as i32;
+                    let letters: &[(&str, COLORREF)] = &[
+                        ("F", rgb(66, 133, 244)),  // Blue
+                        ("e", rgb(234, 67, 53)),   // Red
+                        ("r", rgb(251, 188, 5)),   // Yellow
+                        ("r", rgb(66, 133, 244)),  // Blue
+                        ("o", rgb(52, 168, 83)),   // Green
+                    ];
+                    SelectObject(mem_dc, fonts.hero);
+                    let mut total_w = 0i32;
+                    let mut widths = [0i32; 5];
+                    for (idx, (ch, _)) in letters.iter().enumerate() {
+                        let w_u16: Vec<u16> = ch.encode_utf16().collect();
+                        let mut sz = windows::Win32::Foundation::SIZE::default();
+                        let _ = GetTextExtentPoint32W(mem_dc, &w_u16, &mut sz);
+                        widths[idx] = sz.cx;
+                        total_w += sz.cx;
+                    }
+                    let word_h = (68.0 * dpi_scale) as i32;
+                    let mut lx = col_x + (col_w - total_w) / 2;
+                    if y + word_h >= 0 && y <= vh {
+                        for (idx, (ch, col)) in letters.iter().enumerate() {
+                            draw_single_line(mem_dc, fonts.hero, *col, ch, lx, y, widths[idx] + 6, word_h);
+                            lx += widths[idx];
+                        }
+                    }
+                    y += word_h + (6.0 * dpi_scale) as i32;
+                    let sub_h = (22.0 * dpi_scale) as i32;
+                    if y + sub_h >= 0 && y <= vh {
+                        draw_centered_line(mem_dc, fonts.small, COL_MUTED, subtitle, col_x, y, col_w, sub_h);
+                    }
+                    y += sub_h + (24.0 * dpi_scale) as i32;
+                }
+                Block::ShortcutGrid { tiles } => {
+                    let cols = 4.min(tiles.len().max(1)) as i32;
+                    let tile_w = (112.0 * dpi_scale) as i32;
+                    let tile_h = (108.0 * dpi_scale) as i32;
+                    let gap_x = (16.0 * dpi_scale) as i32;
+                    let gap_y = (12.0 * dpi_scale) as i32;
+                    let circle_d = (48.0 * dpi_scale) as i32;
+                    let grid_w = cols * tile_w + (cols - 1) * gap_x;
+                    let gx0 = col_x + (col_w - grid_w) / 2;
+
+                    let rows = ((tiles.len() as i32) + cols - 1) / cols;
+                    for (idx, tile) in tiles.iter().enumerate() {
+                        let r = (idx as i32) / cols;
+                        let c = (idx as i32) % cols;
+                        let tx = gx0 + c * (tile_w + gap_x);
+                        let ty = y + r * (tile_h + gap_y);
+                        if ty + tile_h >= 0 && ty <= vh {
+                            let is_hovered = state.hovered_url.as_deref() == Some(tile.url.as_str());
+                            if is_hovered {
+                                draw_rounded_box(
+                                    mem_dc,
+                                    tx,
+                                    ty,
+                                    tx + tile_w,
+                                    ty + tile_h,
+                                    COL_SURFACE,
+                                    COL_DIVIDER,
+                                    12,
+                                );
+                            }
+                            let cx = tx + (tile_w - circle_d) / 2;
+                            let cy = ty + (14.0 * dpi_scale) as i32;
+                            let fill = rgb(tile.color.0, tile.color.1, tile.color.2);
+                            draw_circle(mem_dc, cx, cy, circle_d, fill);
+                            draw_centered_line(
+                                mem_dc,
+                                fonts.tile_icon,
+                                COL_HEADING,
+                                &tile.badge,
+                                cx,
+                                cy,
+                                circle_d,
+                                circle_d,
+                            );
+                            let lbl_y = cy + circle_d + (10.0 * dpi_scale) as i32;
+                            let lbl_h = (22.0 * dpi_scale) as i32;
+                            let mut lbl_w: Vec<u16> = tile.label.encode_utf16().collect();
+                            let mut lbl_rc = RECT {
+                                left: tx + 6,
+                                top: lbl_y,
+                                right: tx + tile_w - 6,
+                                bottom: lbl_y + lbl_h,
+                            };
+                            SelectObject(mem_dc, fonts.small);
+                            SetTextColor(mem_dc, COL_TEXT);
+                            DrawTextW(
+                                mem_dc,
+                                &mut lbl_w,
+                                &mut lbl_rc,
+                                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                            );
+
+                            push_hitbox(
+                                state,
+                                viewport,
+                                tx,
+                                ty,
+                                tx + tile_w,
+                                ty + tile_h,
+                                HitAction::Navigate(tile.url.clone()),
+                                tile.url.clone(),
+                            );
+                        }
+                    }
+                    y += rows * (tile_h + gap_y) + (20.0 * dpi_scale) as i32;
+                }
                 Block::Heading { level, spans } => {
                     let font = match level {
                         1 => fonts.h1,
@@ -330,7 +449,7 @@ pub unsafe fn paint_lite_document(
                     let text_h = measure_wrapped_text(mem_dc, fonts.code, text, (col_w - pad * 2).max(100));
                     let box_h = text_h + pad * 2;
                     if y + box_h >= 0 && y <= vh {
-                        draw_rounded_box(mem_dc, col_x, y, col_x + col_w, y + box_h, COL_SURFACE, COL_BORDER, 8);
+                        draw_rounded_box(mem_dc, col_x, y, col_x + col_w, y + box_h, COL_SURFACE_ALT, COL_DIVIDER, 10);
                         draw_wrapped_text(
                             mem_dc,
                             fonts.code,
@@ -347,7 +466,7 @@ pub unsafe fn paint_lite_document(
                 Block::Divider => {
                     y += (6.0 * dpi_scale) as i32;
                     if y >= 0 && y <= vh {
-                        let pen: HPEN = CreatePen(PS_SOLID, 1, COL_BORDER);
+                        let pen: HPEN = CreatePen(PS_SOLID, 1, COL_DIVIDER);
                         let old_pen = SelectObject(mem_dc, pen);
                         let _ = MoveToEx(mem_dc, col_x, y, None);
                         let _ = LineTo(mem_dc, col_x + col_w, y);
@@ -363,18 +482,25 @@ pub unsafe fn paint_lite_document(
                     button_label,
                 } => {
                     state.active_form = Some((action_url.clone(), param_name.clone()));
-                    let box_h = (40.0 * dpi_scale) as i32;
-                    let btn_w = (96.0 * dpi_scale) as i32;
-                    let gap = (8.0 * dpi_scale) as i32;
-                    let input_w = (col_w - btn_w - gap).max(140);
+                    // Google-style centered full-capsule search pill
+                    let box_h = (46.0 * dpi_scale) as i32;
+                    let pill_w = col_w.min((600.0 * dpi_scale) as i32);
+                    let px = col_x + (col_w - pill_w) / 2;
+                    let btn_w = (88.0 * dpi_scale) as i32;
+                    let btn_pad = (5.0 * dpi_scale) as i32;
+                    let btn_h = box_h - btn_pad * 2;
+                    let icon_w = (36.0 * dpi_scale) as i32;
 
                     if y + box_h >= 0 && y <= vh {
                         let border_col = if state.search_input_focused {
-                            COL_ACCENT
+                            COL_LINK
                         } else {
                             COL_BORDER
                         };
-                        draw_rounded_box(mem_dc, col_x, y, col_x + input_w, y + box_h, COL_SURFACE, border_col, 8);
+                        draw_rounded_box(mem_dc, px, y, px + pill_w, y + box_h, COL_SURFACE, border_col, box_h);
+
+                        // Left search magnifying icon
+                        draw_centered_line(mem_dc, fonts.body, COL_MUTED, "🔍", px + (8.0 * dpi_scale) as i32, y, icon_w, box_h);
 
                         let display = if state.search_input_text.is_empty() && !state.search_input_focused {
                             placeholder.as_str()
@@ -391,28 +517,31 @@ pub unsafe fn paint_lite_document(
                         } else {
                             display.to_string()
                         };
+                        let text_x = px + icon_w + (8.0 * dpi_scale) as i32;
+                        let text_w = (pill_w - icon_w - btn_w - btn_pad * 2 - (16.0 * dpi_scale) as i32).max(100);
                         draw_single_line(
                             mem_dc,
                             fonts.body,
                             text_col,
                             &shown,
-                            col_x + (12.0 * dpi_scale) as i32,
+                            text_x,
                             y,
-                            input_w - (24.0 * dpi_scale) as i32,
+                            text_w,
                             box_h,
                         );
 
-                        // Submit button
-                        let bx = col_x + input_w + gap;
-                        draw_rounded_box(mem_dc, bx, y, bx + btn_w, y + box_h, COL_ACCENT, COL_ACCENT, 8);
-                        draw_centered_line(mem_dc, fonts.body_bold, COL_HEADING, button_label, bx, y, btn_w, box_h);
+                        // Embedded Google-Blue pill button on right side of search bar
+                        let bx = px + pill_w - btn_w - btn_pad;
+                        let by = y + btn_pad;
+                        draw_rounded_box(mem_dc, bx, by, bx + btn_w, by + btn_h, COL_ACCENT, COL_ACCENT, btn_h);
+                        draw_centered_line(mem_dc, fonts.body_bold, COL_HEADING, button_label, bx, by, btn_w, btn_h);
 
                         push_hitbox(
                             state,
                             viewport,
-                            col_x,
+                            px,
                             y,
-                            col_x + input_w,
+                            bx - 2,
                             y + box_h,
                             HitAction::FocusSearchInput,
                             "Type search query and press Enter".into(),
@@ -421,9 +550,9 @@ pub unsafe fn paint_lite_document(
                             state,
                             viewport,
                             bx,
-                            y,
+                            by,
                             bx + btn_w,
-                            y + box_h,
+                            by + btn_h,
                             HitAction::SubmitSearch {
                                 action_url: action_url.clone(),
                                 param_name: param_name.clone(),
@@ -431,7 +560,7 @@ pub unsafe fn paint_lite_document(
                             format!("Search via {action_url}"),
                         );
                     }
-                    y += box_h + (14.0 * dpi_scale) as i32;
+                    y += box_h + (24.0 * dpi_scale) as i32;
                 }
                 Block::ActionBanner {
                     message,
@@ -835,6 +964,20 @@ unsafe fn draw_rounded_box(
         let old_b = SelectObject(hdc, brush);
         let old_p = SelectObject(hdc, pen);
         let _ = RoundRect(hdc, left, top, right, bottom, radius, radius);
+        SelectObject(hdc, old_b);
+        SelectObject(hdc, old_p);
+        let _ = DeleteObject(brush);
+        let _ = DeleteObject(pen);
+    }
+}
+
+unsafe fn draw_circle(hdc: HDC, x: i32, y: i32, diameter: i32, fill: COLORREF) {
+    unsafe {
+        let brush: HBRUSH = CreateSolidBrush(fill);
+        let pen: HPEN = CreatePen(PS_SOLID, 1, fill);
+        let old_b = SelectObject(hdc, brush);
+        let old_p = SelectObject(hdc, pen);
+        let _ = Ellipse(hdc, x, y, x + diameter, y + diameter);
         SelectObject(hdc, old_b);
         SelectObject(hdc, old_p);
         let _ = DeleteObject(brush);

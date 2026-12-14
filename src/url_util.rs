@@ -273,6 +273,8 @@ pub fn extract_host(url: &str) -> Option<String> {
 
 /// Sites that strictly require a full JS/video/WebGL engine to be usable.
 const FULL_ENGINE_DOMAINS: &[&str] = &[
+    "google.com",
+    "google.co.th",
     "youtube.com",
     "youtu.be",
     "music.youtube.com",

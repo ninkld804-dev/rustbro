@@ -19,7 +19,21 @@ pub enum BannerAction {
 }
 
 #[derive(Debug, Clone)]
+pub struct ShortcutTile {
+    pub badge: String,
+    pub label: String,
+    pub url: String,
+    pub color: (u8, u8, u8),
+}
+
+#[derive(Debug, Clone)]
 pub enum Block {
+    ChromeHero {
+        subtitle: String,
+    },
+    ShortcutGrid {
+        tiles: Vec<ShortcutTile>,
+    },
     Heading { level: u8, spans: Vec<Span> },
     Paragraph { spans: Vec<Span> },
     ListItem { bullet: String, spans: Vec<Span> },
@@ -97,74 +111,88 @@ impl Document {
     }
 
     pub fn home_page(bookmarks: &[Bookmark]) -> Self {
-        let mut blocks = vec![
-            Block::Heading {
-                level: 1,
-                spans: vec![plain_span("Ferro Browser")],
+        // Palette inspired by Google Chrome New Tab shortcut circles
+        const TILE_COLORS: &[(u8, u8, u8)] = &[
+            (66, 133, 244),  // Google Blue
+            (234, 67, 53),   // Google Red
+            (52, 168, 83),   // Google Green
+            (251, 188, 5),   // Google Yellow
+            (138, 180, 248), // Soft Blue
+            (174, 129, 255), // Violet
+            (255, 112, 67),  // Orange
+            (38, 166, 154),  // Teal
+        ];
+
+        let mut tiles = vec![
+            ShortcutTile {
+                badge: "G".into(),
+                label: "Google".into(),
+                url: "https://www.google.com/".into(),
+                color: (66, 133, 244),
             },
-            Block::Paragraph {
-                spans: vec![
-                    Span {
-                        text: "Ultra-lightweight Dual-Engine Rust Browser  —  ".into(),
-                        bold: true,
-                        italic: false,
-                        code: false,
-                        href: None,
-                    },
-                    plain_span("Lite Mode uses ~12-30 MB RAM (zero Chromium). Switch to Full Mode anytime for YouTube, Gmail, and heavy JS apps."),
-                ],
+            ShortcutTile {
+                badge: "▶".into(),
+                label: "YouTube".into(),
+                url: "https://www.youtube.com/".into(),
+                color: (234, 67, 53),
+            },
+            ShortcutTile {
+                badge: "W".into(),
+                label: "Wikipedia".into(),
+                url: "https://th.wikipedia.org/".into(),
+                color: (95, 99, 104),
+            },
+            ShortcutTile {
+                badge: "D".into(),
+                label: "DuckDuckGo".into(),
+                url: "https://lite.duckduckgo.com/lite/".into(),
+                color: (222, 88, 51),
+            },
+            ShortcutTile {
+                badge: "GH".into(),
+                label: "GitHub".into(),
+                url: "https://github.com/".into(),
+                color: (48, 54, 61),
+            },
+            ShortcutTile {
+                badge: "R".into(),
+                label: "Rust Lang".into(),
+                url: "https://www.rust-lang.org/".into(),
+                color: (247, 76, 0),
+            },
+            ShortcutTile {
+                badge: "★".into(),
+                label: "Bookmarks".into(),
+                url: "ferro://bookmarks".into(),
+                color: (251, 188, 5),
+            },
+            ShortcutTile {
+                badge: "🕘".into(),
+                label: "History".into(),
+                url: "ferro://history".into(),
+                color: (52, 168, 83),
+            },
+        ];
+
+        // Keep a symmetric 4x2 Chrome New Tab grid (up to 8 tiles, no scrollbar needed)
+        let _ = (bookmarks, TILE_COLORS);
+
+        let blocks = vec![
+            Block::ChromeHero {
+                subtitle: "Ultra-Light Rust Browser  •  Lite Engine (~5–22 MB RAM) + Full WebView2".into(),
             },
             Block::SearchForm {
                 action_url: "https://lite.duckduckgo.com/lite/".to_string(),
                 param_name: "q".to_string(),
-                placeholder: "Search DuckDuckGo Lite or type URL in address bar (Ctrl+L)...".to_string(),
+                placeholder: "Search DuckDuckGo Lite or type a URL (Ctrl+L)".to_string(),
                 button_label: "Search".to_string(),
             },
-            Block::Divider,
-            Block::Heading {
-                level: 2,
-                spans: vec![plain_span("Quick Bookmarks")],
-            },
+            Block::ShortcutGrid { tiles },
         ];
-
-        for bm in bookmarks.iter().take(12) {
-            blocks.push(Block::ListItem {
-                bullet: "★".to_string(),
-                spans: vec![
-                    Span {
-                        text: bm.title.clone(),
-                        bold: true,
-                        italic: false,
-                        code: false,
-                        href: Some(bm.url.clone()),
-                    },
-                    plain_span(&format!("  —  {}", bm.url)),
-                ],
-            });
-        }
-
-        blocks.push(Block::Divider);
-        blocks.push(Block::Heading {
-            level: 2,
-            spans: vec![plain_span("Internal Pages & Shortcuts")],
-        });
-        blocks.push(Block::ListItem {
-            bullet: "•".into(),
-            spans: vec![
-                link_span("Bookmarks (ferro://bookmarks)", "ferro://bookmarks"),
-                plain_span("   |   "),
-                link_span("History (ferro://history)", "ferro://history"),
-                plain_span("   |   "),
-                link_span("About & Specs (ferro://about)", "ferro://about"),
-            ],
-        });
-        blocks.push(Block::CodeBlock {
-            text: "Ctrl+T: New Tab   | Ctrl+W: Close Tab   | Ctrl+L: Address Bar\nCtrl+Shift+E: Toggle Lite / Full Engine | Ctrl+Shift+M: Trim RAM & Hibernate\nAlt+Left/Right: Back/Forward | F5: Reload | Ctrl+D: Bookmark".into(),
-        });
 
         Self {
             url: "ferro://home".to_string(),
-            title: "Ferro Home".to_string(),
+            title: "New Tab".to_string(),
             blocks,
             load_ms: 0,
             bytes_read: 0,
