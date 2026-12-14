@@ -19,13 +19,12 @@ Ultra-lightweight dual-engine desktop web browser for Windows written in pure Ru
 3. **Engine 2 — 🌐 Ultra-Tuned WebView2 Full Engine (100% Real Modern Web)**
    - Uses Windows' pre-installed Microsoft Edge WebView2 Runtime (0 MB bundled Chromium download).
    - Lazily initialized **only** when a Full tab is opened (closing all Full tabs releases the environment and drops RAM back below 20 MB).
-   - Single shared `CoreWebView2Environment` with aggressive low-memory Chromium flags:
-     - `--enable-low-end-device-mode`
-     - `--js-flags=--max-old-space-size=64`
-     - `--disk-cache-size=16777216` (16 MB max disk cache) & `--media-cache-size=8388608` (8 MB max media cache)
-     - `--disable-extensions --disable-background-networking --disable-sync --disable-component-update --disable-default-apps`
-     - `--disable-features=BackForwardCache,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,AutofillServerCommunication`
-   - **Built-in Native Rust Ad & Tracker Blocker** via `WebResourceRequested` (drops ~120+ ad/analytics/tracker hosts with instant `204` before network download).
+   - Single shared `CoreWebView2Environment` tuned for **full native speed (0% JS/GPU throttling)**:
+     - `--enable-gpu-rasterization --enable-zero-copy --enable-quic --in-process-gpu --process-per-site`
+     - `BackForwardCache` kept enabled, full native V8 heap (no 64 MB cap, no low-end-device RGB565 throttle)
+     - Strips Chrome startup/background bloat (`--disable-extensions --disable-background-networking --disable-sync --disable-component-update --disable-default-apps` + disabled telemetry/Translate/MediaRouter)
+     - Capped `--disk-cache-size=20971520` (20 MB) & `--media-cache-size=10485760` (10 MB)
+   - **Targeted Native Rust Ad & Tracker Blocker** via `WebResourceRequested`: registers only high-impact ad/tracker host filters so Chromium filters natively in C++ NetworkService with **0 ms COM IPC overhead** on legitimate HTML/CSS/JS/images.
    - **Automatic Tab Suspension & Hibernation**:
      - Switching away from a Full tab immediately hides it, sets `COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW`, and calls `TrySuspend`.
      - Inactive background Full tabs automatically hibernate (closing the renderer controller while preserving URL/title) after 60s, or instantly via `🧹 Trim` (`Ctrl+Shift+M`).

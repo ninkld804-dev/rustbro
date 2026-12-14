@@ -123,7 +123,7 @@ impl Document {
             (38, 166, 154),  // Teal
         ];
 
-        let mut tiles = vec![
+        let tiles = vec![
             ShortcutTile {
                 badge: "G".into(),
                 label: "Google".into(),

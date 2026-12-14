@@ -2,18 +2,21 @@
 /// Zero OpenSSL/ring/C dependencies — uses Windows native TLS 1.3, HTTP/2, system certs, and gzip.
 
 use std::ffi::c_void;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use windows::core::{PCWSTR, w};
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
     WINHTTP_DECOMPRESSION_FLAG_DEFLATE, WINHTTP_DECOMPRESSION_FLAG_GZIP,
-    WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DECOMPRESSION,
-    WINHTTP_OPTION_DISABLE_FEATURE,
-    WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
-    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2,
+    WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3, WINHTTP_OPTION_DECOMPRESSION,
+    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+    WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_PROTOCOL_FLAG_HTTP2, WINHTTP_QUERY_CONTENT_TYPE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 
 use crate::url_util::{ParsedUrl, resolve_href};
@@ -81,23 +84,46 @@ pub fn fetch_url(url: &str) -> Result<FetchResponse, String> {
     Err("Too many redirects".to_string())
 }
 
+static SHARED_SESSION: OnceLock<Result<usize, String>> = OnceLock::new();
+
+/// Reuse a single persistent WinHTTP session with HTTP/2 + TLS 1.3 + connection/TLS pooling.
+fn get_shared_session() -> Result<*mut c_void, String> {
+    let raw = SHARED_SESSION
+        .get_or_init(|| unsafe {
+            let session = WinHttpOpen(
+                w!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) FerroBrowser/0.1 Lite"),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            );
+            if session.is_null() {
+                return Err(format!("WinHttpOpen failed: {}", std::io::Error::last_os_error()));
+            }
+            let _ = WinHttpSetTimeouts(session, 5000, 6000, 6000, 10000);
+
+            let tls_flags: u32 =
+                WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+            let _ = WinHttpSetOption(
+                Some(session),
+                WINHTTP_OPTION_SECURE_PROTOCOLS,
+                Some(&tls_flags.to_ne_bytes()),
+            );
+            let h2_flag: u32 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+            let _ = WinHttpSetOption(
+                Some(session),
+                WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+                Some(&h2_flag.to_ne_bytes()),
+            );
+            Ok(session as usize)
+        })
+        .clone()?;
+    Ok(raw as *mut c_void)
+}
+
 fn fetch_single(parsed: &ParsedUrl) -> Result<(u32, String, Option<String>, Vec<u8>), String> {
+    let session = get_shared_session()?;
     unsafe {
-        let session = WinHttpOpen(
-            w!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) FerroBrowser/0.1 Lite"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if session.is_null() {
-            return Err(format!("WinHttpOpen failed: {}", std::io::Error::last_os_error()));
-        }
-        let _session_guard = HandleGuard(session);
-
-        // Timeouts: resolve 5s, connect 6s, send 6s, receive 10s
-        let _ = WinHttpSetTimeouts(session, 5000, 6000, 6000, 10000);
-
         let host_w = to_wide(&parsed.host);
         let connect = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), parsed.port, 0);
         if connect.is_null() {
@@ -184,8 +210,8 @@ fn fetch_single(parsed: &ParsedUrl) -> Result<(u32, String, Option<String>, Vec<
             return Ok((status, content_type, location, Vec::new()));
         }
 
-        let mut body = Vec::with_capacity(32 * 1024);
-        let mut chunk = [0u8; 16 * 1024];
+        let mut body = Vec::with_capacity(64 * 1024);
+        let mut chunk = [0u8; 64 * 1024];
 
         loop {
             let mut bytes_read: u32 = 0;
