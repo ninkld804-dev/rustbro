@@ -9,11 +9,11 @@ use std::time::Instant;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CLEARTYPE_QUALITY, CreateFontW, CreatePen, CreateSolidBrush, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject,
-    DrawTextW, EndPaint, FillRect, HBRUSH, HDC, HFONT, InvalidateRect, LineTo, MoveToEx,
-    PAINTSTRUCT, PS_SOLID, RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
+    CreatePen, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, HBRUSH, HDC,
+    HFONT, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::EM_SETSEL;
@@ -44,7 +44,9 @@ use crate::metrics::{self, MemorySnapshot};
 use crate::net;
 use crate::storage::{MAX_TOTAL_DISK_MB, Storage};
 use crate::url_util::{normalize_omnibox_input, percent_encode_query, recommends_full_engine};
-use crate::webview::{self, EventQueue, WM_FERRO_WV_EVENT, WebViewEvent, WebViewInstance};
+use crate::webview::{
+    self, EventQueue, WM_FERRO_SHORTCUT, WM_FERRO_WV_EVENT, WebViewEvent, WebViewInstance,
+};
 
 const WM_FERRO_LITE_DONE: u32 = WM_APP + 11;
 const WM_FERRO_ADDR_ENTER: u32 = WM_APP + 12;
@@ -1544,13 +1546,19 @@ impl BrowserApp {
         }
     }
 
-    unsafe fn paint(&mut self, hdc: HDC) {
+    unsafe fn paint(&mut self, target_hdc: HDC) {
         let s = self.dpi_scale;
         let tab_h = self.tab_bar_h();
         let chrome_h = self.chrome_h();
         let status_h = self.status_bar_h();
+        let w = self.client_w.max(1);
 
         unsafe {
+            // Double-buffer top chrome bar (tab bar + nav toolbar) for zero hover flicker
+            let top_dc = CreateCompatibleDC(target_hdc);
+            let top_bmp = CreateCompatibleBitmap(target_hdc, w, chrome_h.max(1));
+            let old_top_bmp = SelectObject(top_dc, top_bmp);
+            let hdc = top_dc;
             SetBkMode(hdc, TRANSPARENT);
 
             // 1. Tab bar background
@@ -1699,17 +1707,24 @@ impl BrowserApp {
                 }
             }
 
+            // Blit top chrome bar cleanly onto target_hdc (WS_CLIPCHILDREN preserves addr_edit)
+            let _ = BitBlt(target_hdc, 0, 0, w, chrome_h, top_dc, 0, 0, SRCCOPY);
+            SelectObject(top_dc, old_top_bmp);
+            let _ = DeleteObject(top_bmp);
+            let _ = DeleteDC(top_dc);
+
             // 5. Viewport
             let vp = self.viewport_rect();
             let dpi = self.dpi_scale;
             if self.tabs[active_idx].mode == EngineMode::Lite {
                 let tab = &mut self.tabs[active_idx];
-                lite_view::paint_lite_document(hdc, vp, &tab.lite_doc, &mut tab.lite_view, dpi);
+                lite_view::paint_lite_document(target_hdc, vp, &tab.lite_doc, &mut tab.lite_view, dpi);
             } else if self.tabs[active_idx].webview.is_none() {
                 // Placeholder while WebView2 initializes or wakes up
-                fill_rect_col(hdc, vp.left, vp.top, vp.right, vp.bottom, rgb(15, 23, 42));
+                fill_rect_col(target_hdc, vp.left, vp.top, vp.right, vp.bottom, rgb(15, 23, 42));
+                SetBkMode(target_hdc, TRANSPARENT);
                 draw_centered(
-                    hdc,
+                    target_hdc,
                     self.ui_font,
                     COL_MUTED,
                     "Starting Ultra-Tuned WebView2 Engine...",
@@ -1717,10 +1732,15 @@ impl BrowserApp {
                 );
             }
 
-            // 6. Status Bar with live RAM & Disk Telemetry HUD
+            // 6. Status Bar (double-buffered) with live RAM & Disk Telemetry HUD
             let sy = self.client_h - status_h;
-            fill_rect_col(hdc, 0, sy, self.client_w, self.client_h, COL_CHROME_BG);
-            draw_hline(hdc, 0, self.client_w, sy, COL_BORDER);
+            let bot_dc = CreateCompatibleDC(target_hdc);
+            let bot_bmp = CreateCompatibleBitmap(target_hdc, w, status_h.max(1));
+            let old_bot_bmp = SelectObject(bot_dc, bot_bmp);
+            SetBkMode(bot_dc, TRANSPARENT);
+
+            fill_rect_col(bot_dc, 0, 0, w, status_h, COL_CHROME_BG);
+            draw_hline(bot_dc, 0, w, 0, COL_BORDER);
 
             let total_ram = self.mem_snap.total_private_mb();
             let host_ram = self.mem_snap.host_private_mb();
@@ -1739,27 +1759,32 @@ impl BrowserApp {
             let right_w = (460.0 * s) as i32;
             let left_w = (self.client_w - right_w - (24.0 * s) as i32).max(120);
             draw_text(
-                hdc,
+                bot_dc,
                 self.ui_font_small,
                 COL_MUTED,
                 &self.status_left,
                 (10.0 * s) as i32,
-                sy,
+                0,
                 left_w,
                 status_h,
                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
             );
             draw_text(
-                hdc,
+                bot_dc,
                 self.ui_font_small,
                 hud_col,
                 &hud,
                 self.client_w - right_w - (10.0 * s) as i32,
-                sy,
+                0,
                 right_w,
                 status_h,
                 DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
             );
+
+            let _ = BitBlt(target_hdc, 0, sy, w, status_h, bot_dc, 0, 0, SRCCOPY);
+            SelectObject(bot_dc, old_bot_bmp);
+            let _ = DeleteObject(bot_bmp);
+            let _ = DeleteDC(bot_dc);
         }
     }
 }
@@ -2107,6 +2132,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_FERRO_WV_EVENT => {
             if let Some(app) = unsafe { get_app(hwnd) } {
                 app.drain_webview_events();
+            }
+            LRESULT(0)
+        }
+        WM_FERRO_SHORTCUT => {
+            unsafe {
+                handle_global_shortcut(hwnd, wparam.0 as u16);
             }
             LRESULT(0)
         }

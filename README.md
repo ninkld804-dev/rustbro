@@ -81,6 +81,9 @@ Binary footprint (`dist/`):
 | Startup (`ferro://home`) | ⚡ Lite | `Ferro Home` | **5.05 MB** (5.05 + 0.00) | **18.58 MB** | 0 | **0.59 MB** |
 | `https://example.com` | ⚡ Lite | `Example Domain` | **6.32 MB** (6.32 + 0.00) | **20.42 MB** | 0 | **0.59 MB** |
 | `en.wikipedia.org/wiki/Rust_(programming_language)` | ⚡ Lite | `Rust (programming language) - Wikipedia` | **7.36 MB** (7.36 + 0.00) | **22.00 MB** | 0 | **0.59 MB** |
+| `th.wikipedia.org/wiki/ประเทศไทย` | ⚡ Lite | `ประเทศไทย - วิกิพีเดีย` | **8.33 MB** (8.33 + 0.00) | **23.84 MB** | 0 | **7.05 MB** |
+| `lite.duckduckgo.com/lite/?q=rust+lang` | ⚡ Lite | `rust lang at DuckDuckGo` | **6.12 MB** (6.12 + 0.00) | **20.38 MB** | 0 | **7.05 MB** |
 | `https://example.com` | 🌐 Full (WebView2) | `Example Domain` | **112.66 MB** (5.97 + 106.70) | 271.15 MB (incl. shared `msedge.dll`) | 5 | **6.98 MB** |
+| `https://www.youtube.com/` (auto-routed, 4 ads blocked) | 🌐 Full (WebView2) | `YouTube` | **361.03 MB** (6.00 + 355.02) | 596.23 MB (incl. shared `msedge.dll`) | 7 | **4.96 MB** |
 
 > **Engineering Note on 40 MB RAM:** Chromium/WebView2 cannot stay under 40 MB across all its sandboxed helper processes for heavy JS apps, so Ferro Browser uses a **Dual-Engine architecture**: **Lite Mode** runs 100% in native Rust + WinHTTP + Win32 GDI at **5–22 MB total RAM** (0 Chromium processes), while **Full Mode** lazily attaches an ultra-tuned Edge WebView2 instance with native Ad/Tracker blocking, `TrySuspend`, `MemoryUsageTargetLevel::Low`, and auto-hibernating tabs — and releases WebView2 completely when no Full tabs remain.

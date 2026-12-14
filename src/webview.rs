@@ -11,26 +11,31 @@ use std::path::Path;
 use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2,
-    ICoreWebView2_3, ICoreWebView2_12, ICoreWebView2_19, ICoreWebView2Controller,
-    ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_12,
+    ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Environment,
+    ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, DocumentTitleChangedEventHandler,
-    HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, SourceChangedEventHandler, StatusBarTextChangedEventHandler,
-    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
+    AcceleratorKeyPressedEventHandler, CoreWebView2EnvironmentOptions,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    DocumentTitleChangedEventHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    StatusBarTextChangedEventHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::IStream;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows_core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use crate::adblock;
 
 pub const WM_FERRO_WV_EVENT: u32 = WM_APP + 10;
+pub const WM_FERRO_SHORTCUT: u32 = WM_APP + 14;
 
 /// Aggressive low-memory & disk-bounded Chromium flags.
 const LOW_MEMORY_BROWSER_ARGS: &str = concat!(
@@ -472,6 +477,41 @@ fn setup_controller(
                 Ok(())
             }));
             let _ = wv12.add_StatusBarTextChanged(&h, &mut Default::default());
+        }
+
+        // Forward browser shortcuts from inside WebView2 back to Ferro's main window
+        {
+            let h = AcceleratorKeyPressedEventHandler::create(Box::new(move |_ctrl, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND(0);
+                    let mut vk: u32 = 0;
+                    if args.KeyEventKind(&mut kind).is_ok()
+                        && (kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                            || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
+                        && args.VirtualKey(&mut vk).is_ok()
+                    {
+                        let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                        let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                        let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+                        let is_browser_key = (ctrl
+                            && !alt
+                            && matches!(
+                                vk as u16,
+                                0x54 | 0x57 | 0x4C | 0x52 | 0x44 | 0xBB | 0x6B | 0xBD | 0x6D | 0x30 | 0x60
+                            ))
+                            || (ctrl && !alt && vk as u16 == VK_TAB.0)
+                            || (ctrl && shift && !alt && matches!(vk as u16, 0x45 | 0x4D))
+                            || (alt && !ctrl && matches!(vk as u16, 0x25 | 0x27 | 0x44))
+                            || (!ctrl && !alt && vk as u16 == 0x74);
+                        if is_browser_key {
+                            let _ = args.SetHandled(BOOL(1));
+                            let _ = PostMessageW(hwnd, WM_FERRO_SHORTCUT, WPARAM(vk as usize), LPARAM(0));
+                        }
+                    }
+                }
+                Ok(())
+            }));
+            let _ = controller.add_AcceleratorKeyPressed(&h, &mut Default::default());
         }
 
         let _ = controller.SetBounds(bounds);

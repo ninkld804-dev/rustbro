@@ -168,10 +168,12 @@ pub fn resolve_href(base: &str, href: &str) -> Option<String> {
     }
     let parsed = ParsedUrl::parse(base)?;
     if let Some(rest) = href.strip_prefix("//") {
-        return Some(format!("{}:/{}", parsed.scheme, format!("/{rest}")));
+        let full = format!("{}:/{}", parsed.scheme, format!("/{rest}"));
+        return Some(unwrap_ddg_redirect(&full).unwrap_or(full));
     }
     if href.starts_with('/') {
-        return Some(format!("{}{}", parsed.origin(), href));
+        let full = format!("{}{}", parsed.origin(), href);
+        return Some(unwrap_ddg_redirect(&full).unwrap_or(full));
     }
     if href.starts_with('?') {
         let base_path = parsed.path_and_query.split('?').next().unwrap_or("/");
@@ -187,6 +189,54 @@ pub fn resolve_href(base: &str, href: &str) -> Option<String> {
     let combined = format!("{dir}{href}");
     let normalized = normalize_dot_segments(&combined);
     Some(format!("{}{}", parsed.origin(), normalized))
+}
+
+/// Unwrap DuckDuckGo Lite redirect URLs (`duckduckgo.com/l/?uddg=...`) directly to target URL.
+fn unwrap_ddg_redirect(url: &str) -> Option<String> {
+    if !url.contains("duckduckgo.com/l/?") {
+        return None;
+    }
+    let query = url.split_once('?')?.1;
+    for pair in query.split('&') {
+        if let Some(val) = pair.strip_prefix("uddg=") {
+            let decoded = percent_decode(val);
+            if decoded.starts_with("http://") || decoded.starts_with("https://") {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn normalize_dot_segments(path: &str) -> String {
@@ -304,6 +354,14 @@ mod tests {
         assert_eq!(
             resolve_href("https://example.com/a/b/c.html", "../d.html").as_deref(),
             Some("https://example.com/a/d.html")
+        );
+        assert_eq!(
+            resolve_href(
+                "https://lite.duckduckgo.com/lite/",
+                "//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.rust-lang.org%2F&rut=abc"
+            )
+            .as_deref(),
+            Some("https://www.rust-lang.org/")
         );
         assert_eq!(resolve_href("https://example.com/", "javascript:void(0)"), None);
     }
