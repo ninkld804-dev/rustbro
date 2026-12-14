@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
     CreatePen, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
     DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, HBRUSH, HDC,
     HFONT, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY,
-    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::EM_SETSEL;
@@ -27,8 +27,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_LEFT, GWLP_USERDATA,
     GWLP_WNDPROC, GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowTextLengthW,
     GetWindowTextW, HCURSOR, HMENU, IDC_ARROW, IDC_HAND, KillTimer, LoadCursorW, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW,
-    SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TPM_LEFTALIGN,
+    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SW_SHOWNORMAL,
+    SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_APP, WM_CHAR, WM_CLOSE, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR,
@@ -267,7 +268,12 @@ pub fn run_browser(config: LaunchConfig) -> Result<(), String> {
             format!("CreateWindowExW failed: {e}")
         })?;
 
+        // First ShowWindow honors STARTUPINFO.wShowWindow (which may be SW_HIDE from script launchers);
+        // calling SW_SHOW a second time guarantees the window is visibly shown on desktop.
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = UpdateWindow(hwnd);
+        let _ = SetForegroundWindow(hwnd);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
