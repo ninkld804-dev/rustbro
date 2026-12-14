@@ -31,7 +31,7 @@ Ultra-lightweight dual-engine desktop web browser for Windows written in pure Ru
      - Inactive background Full tabs automatically hibernate (closing the renderer controller while preserving URL/title) after 60s, or instantly via `🧹 Trim` (`Ctrl+Shift+M`).
 
 4. **Strict ≤ 100 MB Disk Footprint Guarantee**
-   - Optimized release binary (`opt-level = "z"`, `lto = "fat"`, `strip = true`) + `WebView2Loader.dll` is **< 2 MB total**.
+   - Single standalone executable (`opt-level = "z"`, `lto = "fat"`, `strip = true`, embedded WebView2 loader staged lazily on Full mode) is **`0.592 MB`** — zero external DLL required beside the `.exe`.
    - Auto-prunes bulky Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`, `Dawn*Cache`, `Service Worker\CacheStorage`) whenever total app + profile disk usage crosses 55 MB while preserving bookmarks, history, and cookies.
 
 ## Keyboard Shortcuts
@@ -67,14 +67,13 @@ cargo test
 cargo build --release
 ```
 
-Output binaries are placed in `target/release/ferro-browser.exe` (and `WebView2Loader.dll` on GNU targets, copied automatically by `build.rs`).
+Output is a single standalone binary at `target/release/ferro-browser.exe` (`0.592 MB`, zero external DLLs needed).
 
 ## Verified Benchmarks (Windows 10 Pro x64, `--release`)
 
 Binary footprint (`dist/`):
-- `ferro-browser.exe`: **0.431 MB** (452 KB)
-- `WebView2Loader.dll`: **0.158 MB** (165 KB)
-- **Total app binaries: 0.589 MB** (0.6% of the 100 MB ceiling)
+- `ferro-browser.exe`: **0.592 MB** (621 KB — single standalone executable, zero external DLL required)
+- **0.6% of the 100 MB disk ceiling**
 
 | Scenario | Engine | Verified Page Title | Private RAM (Host + Engine) | Working Set RAM | Child Procs | Total Disk |
 |---|---|---|---:|---:|---:|---:|

@@ -7,15 +7,17 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::ffi::c_void;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_3, ICoreWebView2_12,
-    ICoreWebView2_19, ICoreWebView2Controller, ICoreWebView2Environment,
+    ICoreWebView2, ICoreWebView2_3, ICoreWebView2_12, ICoreWebView2_19, ICoreWebView2Controller,
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, ICoreWebView2Environment,
     ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
@@ -26,11 +28,54 @@ use webview2_com::{
     StatusBarTextChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{BOOL, HMODULE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::IStream;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use windows_core::{HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows_core::{HRESULT, HSTRING, Interface, PCSTR, PCWSTR, PWSTR, w};
+
+static EMBEDDED_WEBVIEW2_LOADER: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/WebView2Loader.dll"));
+
+type CreateEnvWithOptionsFn = unsafe extern "system" fn(
+    browser_executable_folder: PCWSTR,
+    user_data_folder: PCWSTR,
+    environment_options: *mut c_void,
+    environment_created_handler: *mut c_void,
+) -> HRESULT;
+
+static LOADER_FN: OnceLock<Result<usize, String>> = OnceLock::new();
+
+fn resolve_create_env_fn(udf_dir: &Path) -> Result<CreateEnvWithOptionsFn, String> {
+    let addr = LOADER_FN
+        .get_or_init(|| {
+            // Place loader DLL beside wv2_profile inside ferro_data/ on first Full-mode use.
+            let cache_dir = udf_dir.parent().unwrap_or(udf_dir);
+            let _ = std::fs::create_dir_all(cache_dir);
+            let dll_path = cache_dir.join("WebView2Loader.dll");
+            let needs_write = std::fs::metadata(&dll_path)
+                .map(|m| m.len() != EMBEDDED_WEBVIEW2_LOADER.len() as u64)
+                .unwrap_or(true);
+            if needs_write {
+                std::fs::write(&dll_path, EMBEDDED_WEBVIEW2_LOADER)
+                    .map_err(|e| format!("Failed to stage WebView2Loader.dll: {e}"))?;
+            }
+            let wide = HSTRING::from(dll_path.to_string_lossy().as_ref());
+            let hmod: HMODULE = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }
+                .map_err(|e| format!("LoadLibraryW(WebView2Loader.dll) failed: {e}"))?;
+            let proc = unsafe {
+                GetProcAddress(
+                    hmod,
+                    PCSTR(b"CreateCoreWebView2EnvironmentWithOptions\0".as_ptr()),
+                )
+            }
+            .ok_or_else(|| "Missing export CreateCoreWebView2EnvironmentWithOptions".to_string())?;
+            Ok(proc as usize)
+        })
+        .clone()?;
+    Ok(unsafe { std::mem::transmute::<usize, CreateEnvWithOptionsFn>(addr) })
+}
 
 use crate::adblock;
 
@@ -227,13 +272,24 @@ pub fn init_environment(hwnd: HWND, udf_dir: &Path, queue: EventQueue) {
         Ok(())
     }));
 
+    let handler_iface: ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler = handler;
+
+    let create_fn = match resolve_create_env_fn(udf_dir) {
+        Ok(f) => f,
+        Err(e) => {
+            push_event(&queue, hwnd, WebViewEvent::EnvironmentReady(Err(e)));
+            return;
+        }
+    };
+
     unsafe {
-        if let Err(e) = CreateCoreWebView2EnvironmentWithOptions(
+        let hr = create_fn(
             PCWSTR::null(),
             PCWSTR(udf_h.as_ptr()),
-            &options_iface,
-            &handler,
-        ) {
+            options_iface.as_raw(),
+            handler_iface.as_raw(),
+        );
+        if let Err(e) = hr.ok() {
             push_event(
                 &queue,
                 hwnd,
