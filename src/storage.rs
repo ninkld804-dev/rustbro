@@ -34,6 +34,7 @@ pub struct Storage {
 }
 
 impl Storage {
+    /// Ultra-fast cold startup init: zero recursive disk scans or disk writes before first window paint.
     pub fn init() -> Self {
         let app_dir = std::env::current_exe()
             .ok()
@@ -41,19 +42,22 @@ impl Storage {
             .unwrap_or_else(|| PathBuf::from("."));
         let data_dir = app_dir.join("ferro_data");
         let webview_udf_dir = data_dir.join("wv2_profile");
-        let _ = fs::create_dir_all(&data_dir);
 
-        let mut storage = Self {
+        Self {
             app_dir,
             data_dir,
             webview_udf_dir,
             bookmarks: Vec::new(),
             history: Vec::new(),
-        };
-        storage.load_bookmarks();
-        storage.load_history();
-        storage.enforce_disk_quota();
-        storage
+        }
+    }
+
+    /// Deferred post-window initialization: loads persisted bookmarks/history and enforces <= 100 MB quota.
+    pub fn load_deferred(&mut self) {
+        let _ = fs::create_dir_all(&self.data_dir);
+        self.load_bookmarks();
+        self.load_history();
+        self.enforce_disk_quota();
     }
 
     fn bookmarks_path(&self) -> PathBuf {

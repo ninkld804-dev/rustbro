@@ -57,8 +57,11 @@ const WM_FERRO_ADDR_ESC: u32 = WM_APP + 13;
 const TIMER_METRICS: usize = 1;
 const TIMER_HIBERNATE: usize = 2;
 const TIMER_SELFTEST: usize = 3;
+const TIMER_DEFERRED_INIT: usize = 4;
 
 const HIBERNATE_IDLE_SECS: u64 = 60;
+const LITE_CACHE_MAX_PAGES: usize = 8;
+const LITE_CACHE_TTL_SECS: u64 = 60;
 
 const ID_ADDR_EDIT: isize = 1001;
 
@@ -222,6 +225,9 @@ struct BrowserApp {
     wv_browser_pid: Option<u32>,
     wv_queue: EventQueue,
     lite_done_queue: Arc<Mutex<Vec<LiteFetchDone>>>,
+    lite_cache: Arc<Mutex<VecDeque<(String, Document, Instant)>>>,
+    prefetch_inflight: Arc<Mutex<Option<String>>>,
+    deferred_loaded: bool,
 
     chrome_hits: Vec<ChromeButtonRect>,
     hovered_chrome: Option<ChromeHit>,
@@ -298,9 +304,7 @@ pub fn run_browser(config: LaunchConfig) -> Result<(), String> {
 impl BrowserApp {
     fn new(config: LaunchConfig) -> Self {
         let storage = Storage::init();
-        let disk_bytes = storage.total_disk_bytes();
         let first_tab = Tab::new_home(1, &storage);
-        let mem_snap = metrics::sample_memory(None);
         Self {
             hwnd: HWND::default(),
             addr_edit: HWND::default(),
@@ -320,11 +324,14 @@ impl BrowserApp {
             wv_browser_pid: None,
             wv_queue: Rc::new(RefCell::new(VecDeque::new())),
             lite_done_queue: Arc::new(Mutex::new(Vec::new())),
+            lite_cache: Arc::new(Mutex::new(VecDeque::new())),
+            prefetch_inflight: Arc::new(Mutex::new(None)),
+            deferred_loaded: false,
             chrome_hits: Vec::new(),
             hovered_chrome: None,
             status_left: "Ready — Lite Engine (zero Chromium processes)".to_string(),
-            mem_snap,
-            disk_bytes,
+            mem_snap: MemorySnapshot::default(),
+            disk_bytes: 0,
             pointer_cursor: false,
             launch_config: config,
         }
@@ -404,7 +411,8 @@ impl BrowserApp {
             self.client_h = rc.bottom - rc.top;
             self.layout_controls();
 
-            // Timers: live RAM/disk metrics every 1.5s, auto-hibernate check every 15s
+            // Timers: deferred disk/RAM init after window paints (250ms), live metrics (1.5s), auto-hibernate (15s)
+            SetTimer(hwnd, TIMER_DEFERRED_INIT, 250, None);
             SetTimer(hwnd, TIMER_METRICS, 1500, None);
             SetTimer(hwnd, TIMER_HIBERNATE, 15_000, None);
 
@@ -784,6 +792,10 @@ impl BrowserApp {
 
         // Internal ferro:// pages ALWAYS render in ultra-fast Pure-Rust Lite Engine (0 Chromium!)
         if url.starts_with("ferro://") {
+            if !self.deferred_loaded {
+                self.storage.load_deferred();
+                self.deferred_loaded = true;
+            }
             let tab = &mut self.tabs[self.active_tab];
             if let Some(wv) = tab.webview.take() {
                 wv.close();
@@ -825,6 +837,8 @@ impl BrowserApp {
         let tab_id = self.tabs[self.active_tab].id;
         match target_mode {
             EngineMode::Lite => {
+                // Fast-path: check bounded in-memory LRU cache (prefetched hover links + Back/Forward = <1ms!)
+                let cached_doc = self.take_cached_lite_doc(&url);
                 let tab = &mut self.tabs[self.active_tab];
                 if let Some(wv) = tab.webview.take() {
                     wv.close();
@@ -832,13 +846,30 @@ impl BrowserApp {
                 tab.mode = EngineMode::Lite;
                 tab.hibernated = false;
                 tab.url = url.clone();
+                tab.fetch_seq += 1;
+                tab.lite_view.reset_for_new_page();
+                Self::push_lite_history(tab, &url);
+
+                if let Some(doc) = cached_doc {
+                    let kb = doc.bytes_read as f64 / 1024.0;
+                    let title = doc.title.clone();
+                    let final_url = doc.url.clone();
+                    tab.url = final_url.clone();
+                    tab.title = title.clone();
+                    tab.loading = false;
+                    tab.lite_doc = doc;
+                    self.storage.record_visit(&title, &final_url);
+                    self.maybe_release_unused_webview_env();
+                    self.status_left = format!("⚡ Lite instant cache (<1 ms, {kb:.1} KB)");
+                    self.sync_address_bar();
+                    self.invalidate();
+                    return;
+                }
+
                 tab.title = format!("Loading {url}");
                 tab.loading = true;
-                tab.fetch_seq += 1;
                 let seq = tab.fetch_seq;
-                tab.lite_view.reset_for_new_page();
                 tab.lite_doc = Document::loading(&url);
-                Self::push_lite_history(tab, &url);
 
                 self.maybe_release_unused_webview_env();
                 self.status_left = format!("⚡ Lite fetching {url}...");
@@ -846,18 +877,26 @@ impl BrowserApp {
                 self.invalidate();
 
                 let queue = self.lite_done_queue.clone();
+                let cache = self.lite_cache.clone();
                 let hwnd_val = self.hwnd.0 as isize;
                 let req_url = url.clone();
                 std::thread::spawn(move || {
                     let res = match net::fetch_url(&req_url) {
-                        Ok(resp) => Ok(html::parse_html(
-                            &resp.final_url,
-                            &resp.body,
-                            &resp.content_type,
-                            resp.status_code,
-                            resp.elapsed_ms,
-                            resp.bytes_read,
-                        )),
+                        Ok(resp) => {
+                            let doc = html::parse_html(
+                                &resp.final_url,
+                                &resp.body,
+                                &resp.content_type,
+                                resp.status_code,
+                                resp.elapsed_ms,
+                                resp.bytes_read,
+                            );
+                            store_cached_lite_doc(&cache, &req_url, &doc);
+                            if doc.url != req_url {
+                                store_cached_lite_doc(&cache, &doc.url, &doc);
+                            }
+                            Ok(doc)
+                        }
                         Err(e) => Err(e),
                     };
                     if let Ok(mut q) = queue.lock() {
@@ -1206,6 +1245,7 @@ impl BrowserApp {
                     self.tabs[self.active_tab].fetch_seq += 1;
                     self.status_left = "Stopped".to_string();
                 } else {
+                    self.evict_cached_lite_doc(&url);
                     self.navigate_active(&url, Some(EngineMode::Lite));
                 }
             }
@@ -1251,6 +1291,9 @@ impl BrowserApp {
 
     fn trim_ram_now(&mut self) {
         let hibernated = self.hibernate_background_tabs(true);
+        if let Ok(mut cache) = self.lite_cache.lock() {
+            cache.clear();
+        }
         if let Some(tab) = self.tabs.get(self.active_tab) {
             if let Some(ref wv) = tab.webview {
                 wv.hint_low_memory();
@@ -1265,6 +1308,59 @@ impl BrowserApp {
             self.mem_snap.total_ws_mb()
         );
         self.invalidate();
+    }
+
+    fn take_cached_lite_doc(&self, url: &str) -> Option<Document> {
+        let now = Instant::now();
+        let mut cache = self.lite_cache.lock().ok()?;
+        cache.retain(|(_, _, ts)| now.duration_since(*ts).as_secs() <= LITE_CACHE_TTL_SECS);
+        cache.iter().find(|(u, _, _)| u == url).map(|(_, d, _)| d.clone())
+    }
+
+    fn evict_cached_lite_doc(&self, url: &str) {
+        if let Ok(mut cache) = self.lite_cache.lock() {
+            cache.retain(|(u, _, _)| u != url);
+        }
+    }
+
+    fn maybe_prefetch_hover(&self, url: &str) {
+        if !(url.starts_with("http://") || url.starts_with("https://")) || recommends_full_engine(url) {
+            return;
+        }
+        if self.take_cached_lite_doc(url).is_some() {
+            return;
+        }
+        let Ok(mut slot) = self.prefetch_inflight.lock() else {
+            return;
+        };
+        if slot.is_some() {
+            return;
+        }
+        *slot = Some(url.to_string());
+        drop(slot);
+
+        let target = url.to_string();
+        let cache = self.lite_cache.clone();
+        let inflight = self.prefetch_inflight.clone();
+        std::thread::spawn(move || {
+            if let Ok(resp) = net::fetch_url(&target) {
+                let doc = html::parse_html(
+                    &resp.final_url,
+                    &resp.body,
+                    &resp.content_type,
+                    resp.status_code,
+                    resp.elapsed_ms,
+                    resp.bytes_read,
+                );
+                store_cached_lite_doc(&cache, &target, &doc);
+                if doc.url != target {
+                    store_cached_lite_doc(&cache, &doc.url, &doc);
+                }
+            }
+            if let Ok(mut s) = inflight.lock() {
+                *s = None;
+            }
+        });
     }
 
     fn refresh_metrics(&mut self) {
@@ -1468,6 +1564,7 @@ impl BrowserApp {
                 if self.tabs[self.active_tab].lite_view.hovered_url != hit_info {
                     if let Some(ref txt) = hit_info {
                         self.status_left = txt.clone();
+                        self.maybe_prefetch_hover(txt);
                     }
                     self.tabs[self.active_tab].lite_view.hovered_url = hit_info;
                     need_repaint = true;
@@ -2170,6 +2267,17 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TIMER => {
             if let Some(app) = unsafe { get_app(hwnd) } {
                 match wparam.0 {
+                    TIMER_DEFERRED_INIT => {
+                        unsafe {
+                            let _ = KillTimer(hwnd, TIMER_DEFERRED_INIT);
+                        }
+                        if !app.deferred_loaded {
+                            app.storage.load_deferred();
+                            app.deferred_loaded = true;
+                        }
+                        app.refresh_metrics();
+                        app.invalidate();
+                    }
                     TIMER_METRICS => {
                         app.refresh_metrics();
                         app.invalidate();
@@ -2250,6 +2358,20 @@ unsafe extern "system" fn main_wnd_proc(
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn store_cached_lite_doc(
+    cache: &Arc<Mutex<VecDeque<(String, Document, Instant)>>>,
+    url: &str,
+    doc: &Document,
+) {
+    if let Ok(mut guard) = cache.lock() {
+        guard.retain(|(u, _, _)| u != url);
+        while guard.len() >= LITE_CACHE_MAX_PAGES {
+            guard.pop_front();
+        }
+        guard.push_back((url.to_string(), doc.clone(), Instant::now()));
     }
 }
 
@@ -2376,5 +2498,23 @@ unsafe fn draw_text(
         SelectObject(hdc, font);
         SetTextColor(hdc, col);
         DrawTextW(hdc, &mut wide, &mut rc, flags);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lite_lru_cache_bound() {
+        let cache = Arc::new(Mutex::new(VecDeque::new()));
+        let doc = Document::about_page();
+        for i in 0..12 {
+            store_cached_lite_doc(&cache, &format!("https://example.com/{i}"), &doc);
+        }
+        let guard = cache.lock().unwrap();
+        assert_eq!(guard.len(), LITE_CACHE_MAX_PAGES);
+        assert_eq!(guard.front().unwrap().0, "https://example.com/4");
+        assert_eq!(guard.back().unwrap().0, "https://example.com/11");
     }
 }

@@ -59,6 +59,7 @@ pub struct LiteViewState {
     pub search_input_text: String,
     pub search_input_focused: bool,
     pub active_form: Option<(String, String)>, // (action_url, param_name)
+    cached_fonts: Option<(i32, FontSet)>,      // (dpi_key, FontSet) — zero per-frame font churn
 }
 
 impl Default for LiteViewState {
@@ -71,6 +72,7 @@ impl Default for LiteViewState {
             search_input_text: String::new(),
             search_input_focused: false,
             active_form: None,
+            cached_fonts: None,
         }
     }
 }
@@ -220,7 +222,12 @@ pub unsafe fn paint_lite_document(
         let _ = DeleteObject(bg_brush);
 
         SetBkMode(mem_dc, TRANSPARENT);
-        let fonts = FontSet::create(dpi_scale);
+        let dpi_key = (dpi_scale * 100.0).round() as i32;
+        if state.cached_fonts.as_ref().map(|(k, _)| *k) != Some(dpi_key) {
+            state.cached_fonts = Some((dpi_key, FontSet::create(dpi_scale)));
+        }
+        // Temporarily take FontSet out so `state` can be mutably borrowed for hitboxes without recreating GDI fonts
+        let fonts = state.cached_fonts.take().unwrap().1;
 
         state.hit_boxes.clear();
         state.active_form = None;
@@ -645,6 +652,7 @@ pub unsafe fn paint_lite_document(
         SelectObject(mem_dc, old_bmp);
         let _ = DeleteObject(mem_bmp);
         let _ = DeleteDC(mem_dc);
+        state.cached_fonts = Some((dpi_key, fonts));
     }
 }
 
