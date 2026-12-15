@@ -57,16 +57,62 @@ ferro-browser.exe --full https://youtube.com
 ferro-browser.exe --lite https://example.com
 ```
 
+## Agent Mode (`--dump`) — ให้ AI อ่านเว็บแบบประหยัด token
+
+ดึงหน้าเว็บด้วย Lite Engine แล้วพิมพ์เป็น Markdown กะทัดรัดออก stdout โดยไม่เปิดหน้าต่าง (ไม่มี screenshot, ไม่มี DOM) เหมาะให้ AI agent เรียกผ่าน shell:
+
+```powershell
+ferro-browser.exe --dump https://pypi.org/project/requests/              # หน้า 1
+ferro-browser.exe --dump https://pypi.org/project/requests/ --page 2     # หน้าถัดไป
+ferro-browser.exe --dump rust async book --budget 4000                   # คำค้น → DuckDuckGo Lite
+```
+
+- ลิงก์เป็นแบบ `[ข้อความ][n]` และรายการ `[n]: url` ท้ายแต่ละหน้า เลข `n` เหมือนกันทุกหน้า
+- ฟอร์มค้นหาเป็น `[search: ...] https://.../?q=<query>` ให้ agent เติมคำค้นเอง
+- `--budget` คือจำนวนตัวอักษรต่อหน้า (ค่าเริ่มต้น 8000 ≈ 2K token ภาษาอังกฤษ)
+- Exit code: `0` สำเร็จ, `1` โหลดไม่สำเร็จ, `2` argument ผิดหรือเลขหน้าเกิน
+- ใช้ได้เฉพาะเว็บที่ไม่ต้องรัน JavaScript; ถ้าหน้าต้องใช้ JS จะมีบรรทัด `note:` เตือน
+- ตัวอย่างที่วัดจริง: หน้า PyPI ของ `requests` HTML ดิบ 334,233 ตัวอักษร → agent text ทั้งหน้า 61,890 ตัวอักษร (8 หน้า)
+- เรียกจาก `cmd`/PowerShell โดยตรง: ข้อความจะขึ้นใน console แต่ prompt อาจขึ้นมาก่อน เพราะ release build เป็น GUI app; ถ้า pipe (`| more`, `> out.md`) หรือเรียกจากโปรแกรมอื่นจะไม่มีปัญหานี้
+
 ## Build from Source
 
 Requires Rust 1.85+ on Windows 10/11 (with Edge WebView2 Runtime, pre-installed on Windows 10/11).
 
 ```powershell
-cargo test
+cargo test -p ferro-core      # shared Lite engine tests (run on any OS)
 cargo build --release
 ```
 
 Output is a single standalone binary at `target/release/ferro-browser.exe` (`0.592 MB`, zero external DLLs needed).
+
+## Android (APK)
+
+แอป Android ใช้ Lite Engine ตัวเดียวกับ Windows (crate `core/` เป็น Rust ล้วน ไม่ผูกกับ OS) ส่วน UI เป็น Java เล็กๆ ที่ใช้แค่ class ของ Android เอง (ไม่มี AndroidX, ไม่มี Kotlin runtime)
+
+| ส่วน | Windows | Android |
+|---|---|---|
+| Lite: โหลดหน้าเว็บ | WinHTTP | `HttpURLConnection` ของระบบ (TLS/cert/proxy ของระบบ ไม่มี TLS ชุดที่สองใน RAM) |
+| Lite: แปลง HTML | Rust `ferro-core` | Rust `ferro-core` ผ่าน JNI (`android/rust`) |
+| Lite: แสดงผล | GDI | `ListView` ที่สร้าง view เฉพาะแถวที่อยู่บนจอ |
+| Full | WebView2 (อยู่นอก process อยู่แล้ว) สร้างเมื่อเปิด Full เท่านั้น | WebView อยู่ใน process แยก `:full` ที่ถูกปิดทิ้งเมื่อกลับ Lite (`destroy()` อย่างเดียวคืน RAM ไม่หมด: วัดได้ 29 → 89 MB ค้าง) ; process Lite ไม่โหลด WebView เลย; ตอนซ่อนแอประบบเก็บ renderer คืนได้ (Android 8+) |
+| Ad blocker | Rust list เดียวกัน | Rust list เดียวกัน (`shouldInterceptRequest`) |
+
+ขนาด APK ประมาณ 0.5 MB (รวม `.so` 3 ABI: arm64-v8a, armeabi-v7a, x86_64) รองรับ Android 5.0 (API 21) ขึ้นไป
+
+**Build** (ต้องมี JDK 17+, Android SDK, NDK, `cargo install cargo-ndk`, และ `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android`):
+
+```bash
+cd android
+./gradlew assembleRelease     # Gradle เรียก cargo ndk ให้เอง
+# ได้ไฟล์ app/build/outputs/apk/release/app-release.apk
+```
+
+ถ้าไม่ได้ตั้ง `FERRO_KEYSTORE`, `FERRO_KEYSTORE_PASSWORD`, `FERRO_KEY_ALIAS`, `FERRO_KEY_PASSWORD` ตัว release จะ sign ด้วย debug key (ติดตั้งเองได้ แต่ APK ที่ build จากเครื่องต่างกันจะอัปเดตทับกันไม่ได้ ต้องถอนก่อน)
+
+GitHub Actions (`.github/workflows/android.yml`) build APK ทุกครั้งที่ push แล้วเปิดใน emulator เพื่อทดสอบหน้าเว็บจริงและวัด RAM; ดาวน์โหลด APK ได้จาก artifact `ferro-android-apk`
+
+ยังไม่มีบน Android: หลายแท็บ, bookmarks/history, `--dump`
 
 ## Verified Benchmarks (Windows 10 Pro x64, `--release`)
 

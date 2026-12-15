@@ -1,0 +1,7 @@
+[package]
+name = "ferro-core"
+version = "0.1.0"
+edition = "2024"
+description = "Platform-independent Lite engine for Ferro Browser: HTML parser, charset decoding, URL rules, ad blocking, agent text"
+
+[dependencies]

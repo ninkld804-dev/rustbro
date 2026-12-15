@@ -18,10 +18,12 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpSetTimeouts,
 };
 
+use ferro_core::charset::decode_body;
+
 use crate::url_util::{ParsedUrl, resolve_href};
 
 /// Hard cap per Lite page fetch (2.5 MB) to guarantee <= 40 MB total RAM even on huge pages.
-const MAX_RESPONSE_BYTES: usize = 2_500_000;
+pub const MAX_RESPONSE_BYTES: usize = 2_500_000;
 const MAX_REDIRECTS: usize = 6;
 
 #[derive(Debug, Clone)]
@@ -275,46 +277,4 @@ unsafe fn query_header_string(request: *mut c_void, info_level: u32) -> Option<S
     } else {
         None
     }
-}
-
-/// Decode HTTP body supporting UTF-8, Thai TIS-620 / Windows-874, and Latin-1 fallback.
-fn decode_body(bytes: &[u8], content_type: &str) -> String {
-    let ct_lower = content_type.to_ascii_lowercase();
-    if ct_lower.contains("windows-874") || ct_lower.contains("tis-620") || ct_lower.contains("iso-8859-11") {
-        return decode_tis620(bytes);
-    }
-    if let Ok(s) = std::str::from_utf8(bytes) {
-        return s.to_string();
-    }
-    // Check meta charset inside first 2KB
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
-    if head.contains("windows-874") || head.contains("tis-620") {
-        return decode_tis620(bytes);
-    }
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn decode_tis620(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        match b {
-            0x00..=0x7F => out.push(b as char),
-            0xA1..=0xDA | 0xDF..=0xFB => {
-                if let Some(ch) = char::from_u32(0x0E00 + (b as u32 - 0xA0)) {
-                    out.push(ch);
-                }
-            }
-            0x80 => out.push('€'),
-            0x85 => out.push('…'),
-            0x91 => out.push('‘'),
-            0x92 => out.push('’'),
-            0x93 => out.push('“'),
-            0x94 => out.push('”'),
-            0x95 => out.push('•'),
-            0x96 => out.push('–'),
-            0x97 => out.push('—'),
-            _ => out.push(' '),
-        }
-    }
-    out
 }
