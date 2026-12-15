@@ -71,3 +71,32 @@ jobs:
         with:
           name: ferro-android-smoke-api${{ matrix.api-level }}
           path: smoke-out
+
+  # Each main build that passed the emulator test becomes a GitHub Release, so the newest APK
+  # is always at releases/latest/download/ferro-android.apk (linked from the README).
+  release:
+    needs: [build, smoke]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ferro-android-apk
+          path: apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv apk/app-release.apk ferro-android.apk
+          tag="android-build-${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" >/dev/null 2>&1; then # re-run of the same build
+            gh release upload "$tag" ferro-android.apk --clobber
+          else
+            gh release create "$tag" ferro-android.apk --target "$GITHUB_SHA" --latest \
+              --title "Ferro Android build ${GITHUB_RUN_NUMBER}" \
+              --notes "APK of ${GITHUB_SHA::7}; passed the emulator smoke test on Android 10 and 15. Each build is signed with a different debug key, so uninstall the previous build before installing this one."
+          fi
+          echo "::notice title=Download::https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/ferro-android.apk"
