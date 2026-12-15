@@ -37,7 +37,8 @@ public final class FullActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        current = getIntent().getStringExtra(EXTRA_URL);
+        // After a recreation, reopen the page the user was on, not the one Full started with.
+        current = state != null ? state.getString(EXTRA_URL) : getIntent().getStringExtra(EXTRA_URL);
         if (current == null) {
             finish();
             return;
@@ -45,6 +46,12 @@ public final class FullActivity extends Activity {
         ui = new Ui(this, "Full", () -> backToLite(current), this::go);
         ui.showUrl(current);
         buildWebView();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString(EXTRA_URL, current);
     }
 
     private void go(String input) {

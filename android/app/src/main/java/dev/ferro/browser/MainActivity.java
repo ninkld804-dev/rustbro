@@ -77,9 +77,22 @@ public final class MainActivity extends Activity {
         list.setDivider(null);
         list.setAdapter(adapter);
         ui.fill(list);
+        if (state != null) { // recreated (config change) or restored after process death
+            ArrayList<String> saved = state.getStringArrayList("back");
+            if (saved != null) back.addAll(saved);
+            open(state.getString("url", HOME));
+            return;
+        }
         open(HOME);
         Uri data = getIntent().getData();
         if (data != null) navigate(data.toString());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("url", current);
+        out.putStringArrayList("back", new ArrayList<>(back));
     }
 
     @Override
@@ -90,8 +103,18 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacksAndMessages(null); // pending UI work of this instance must not outlive it
         io.shutdownNow();
         super.onDestroy();
+    }
+
+    /** All callers run on the main thread, as does onDestroy, so the check cannot race the shutdown. */
+    private void runIo(Runnable task) {
+        if (!io.isShutdown()) io.execute(task);
+    }
+
+    private boolean alive() {
+        return !isFinishing() && !isDestroyed();
     }
 
     @Override
@@ -144,7 +167,7 @@ public final class MainActivity extends Activity {
     private void loadLite(String url) {
         final int gen = ++generation;
         ui.status.setText("Lite · loading…");
-        io.execute(() -> {
+        runIo(() -> {
             String page;
             if (url.startsWith("ferro://")) {
                 page = Native.home();
@@ -157,7 +180,7 @@ public final class MainActivity extends Activity {
             }
             String done = page;
             main.post(() -> {
-                if (gen == generation && !isFinishing()) show(done);
+                if (gen == generation && alive()) show(done);
             });
         });
     }
@@ -221,12 +244,12 @@ public final class MainActivity extends Activity {
         // Measured after the page is drawn, with the same total dumpsys meminfo reports
         // (including graphics), so the number is not flattered by measuring too early.
         final int gen = generation;
-        main.postDelayed(() -> io.execute(() -> {
+        main.postDelayed(() -> runIo(() -> {
             Debug.MemoryInfo mi = new Debug.MemoryInfo();
             Debug.getMemoryInfo(mi);
             int kb = mi.getTotalPss();
             main.post(() -> {
-                if (gen == generation) {
+                if (gen == generation && alive()) {
                     ui.status.setText(String.format(Locale.US, "%s · app RAM %.1f MB (PSS)", base, kb / 1024.0));
                 }
             });
