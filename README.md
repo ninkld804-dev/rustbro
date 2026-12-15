@@ -95,7 +95,7 @@ Output is a single standalone binary at `target/release/ferro-browser.exe` (`0.5
 | Lite: โหลดหน้าเว็บ | WinHTTP | `HttpURLConnection` ของระบบ (TLS/cert/proxy ของระบบ ไม่มี TLS ชุดที่สองใน RAM) |
 | Lite: แปลง HTML | Rust `ferro-core` | Rust `ferro-core` ผ่าน JNI (`android/rust`) |
 | Lite: แสดงผล | GDI | `ListView` ที่สร้าง view เฉพาะแถวที่อยู่บนจอ |
-| Full | WebView2 สร้างเมื่อเปิด Full เท่านั้น | Android WebView สร้างเมื่อเปิด Full เท่านั้น และ `destroy()` ทันทีเมื่อกลับ Lite; ตอนแอปอยู่เบื้องหลังระบบเก็บ renderer คืนได้ (Android 8+) |
+| Full | WebView2 (อยู่นอก process อยู่แล้ว) สร้างเมื่อเปิด Full เท่านั้น | WebView อยู่ใน process แยก `:full` ที่ถูกปิดทิ้งเมื่อกลับ Lite (`destroy()` อย่างเดียวคืน RAM ไม่หมด: วัดได้ 29 → 89 MB ค้าง) ; process Lite ไม่โหลด WebView เลย; ตอนซ่อนแอประบบเก็บ renderer คืนได้ (Android 8+) |
 | Ad blocker | Rust list เดียวกัน | Rust list เดียวกัน (`shouldInterceptRequest`) |
 
 ขนาด APK ประมาณ 0.5 MB (รวม `.so` 3 ABI: arm64-v8a, armeabi-v7a, x86_64) รองรับ Android 5.0 (API 21) ขึ้นไป

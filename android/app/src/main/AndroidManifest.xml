@@ -29,5 +29,13 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
+
+        <!-- Full engine in its own process: it is killed when Full closes, which is the only way to
+             give back what WebView loads into a process. The Lite process never loads WebView. -->
+        <activity
+            android:name=".FullActivity"
+            android:exported="false"
+            android:process=":full"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
     </application>
 </manifest>

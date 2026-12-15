@@ -27,7 +27,7 @@ wait_for() {
   done
   fail "$name" "never saw /$pattern/; screen: $(texts "$out/$name.xml")"
 }
-app_pss() { adb shell dumpsys meminfo "$pkg" | awk '/TOTAL PSS:/ {print $3; exit} /^ *TOTAL +[0-9]/ {print $2; exit}'; }
+app_pss() { adb shell dumpsys meminfo "${1:-$pkg}" | awk '/TOTAL PSS:/ {print $3; exit} /^ *TOTAL +[0-9]/ {print $2; exit}'; }
 renderer_pss() {
   adb shell dumpsys meminfo | grep -iE 'sandboxed_process|webview' | grep -v "$pkg" | head -3 | tr -s ' ' | tr '\n' '|' || true
 }
@@ -63,16 +63,18 @@ wait_for thai 'text="[^"]*\p{Thai}{4}'
 wait_for thai 'app RAM'
 note th.wikipedia "app PSS $(app_pss) KB | $(status_line thai)"
 
-# 4. A JS site auto-routes to Full (WebView); then switch back to Lite, which destroys the WebView.
+# 4. A JS site opens Full in its own process (:full); switching back to Lite must end that process.
 open_url https://www.youtube.com/
 wait_for full 'text="Full"'
 sleep 20
-note "youtube (Full)" "app PSS $(app_pss) KB | renderer: $(renderer_pss)"
+note "youtube (Full)" "Lite process $(app_pss "$pkg") KB | Full process $(app_pss "$pkg:full") KB | renderer: $(renderer_pss)"
 bounds=$(grep -oP 'text="Full"[^>]*bounds="\K[^"]+' "$out/full.xml" | head -1)
 read -r x1 y1 x2 y2 <<<"$(echo "$bounds" | tr -c '0-9' ' ')"
 adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
 wait_for back-to-lite 'text="Lite"'
-sleep 10
-note "back to Lite" "app PSS $(app_pss) KB | renderer: $(renderer_pss)"
+sleep 8
+full_pid=$(adb shell pidof "$pkg:full" 2>/dev/null | tr -d '\r' || true)
+note "back to Lite" "Lite process $(app_pss "$pkg") KB | Full process: ${full_pid:-gone} | renderer: $(renderer_pss)"
+[ -z "$full_pid" ] || fail "back to Lite" "Full process (pid $full_pid) still alive after leaving Full"
 
 crashlog
