@@ -56,9 +56,10 @@ wait_for example 'documentation examples'
 wait_for example 'app RAM' # status is reset per page, so this is the new one
 note example.com "app PSS $(app_pss) KB | $(status_line example)"
 
-# 3. Thai Wikipedia in Lite (UTF-8 Thai text must come through JNI intact).
+# 3. Thai Wikipedia in Lite: Thai text must come through JNI intact. Only on-screen rows are in
+# the dump and the site menu comes first, so look for any Thai run rather than the heading.
 open_url 'https://th.wikipedia.org/wiki/%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B9%80%E0%B8%97%E0%B8%A8%E0%B9%84%E0%B8%97%E0%B8%A2'
-wait_for thai 'text="ประเทศไทย'
+wait_for thai 'text="[^"]*\p{Thai}{4}'
 wait_for thai 'app RAM'
 note th.wikipedia "app PSS $(app_pss) KB | $(status_line thai)"
 

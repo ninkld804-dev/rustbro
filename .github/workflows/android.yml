@@ -42,8 +42,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 26: oldest emulator with the WebView renderer policy; 35: edge-to-edge is enforced.
-        api-level: [26, 35]
+        # 26: oldest emulator with the WebView renderer policy (x86_64 only ships as google_apis
+        # below API 34); 35: edge-to-edge is enforced.
+        include:
+          - { api-level: 26, target: google_apis }
+          - { api-level: 35, target: default }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -59,7 +62,7 @@ jobs:
         with:
           api-level: ${{ matrix.api-level }}
           arch: x86_64
-          target: default
+          target: ${{ matrix.target }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash android/ci/smoke.sh apk/app-release.apk smoke-out
