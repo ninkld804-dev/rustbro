@@ -1,15 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod adblock;
-mod agent;
-mod html;
 mod lite_view;
 mod metrics;
 mod net;
-mod storage;
 mod ui;
-mod url_util;
 mod webview;
+
+// Shared Lite engine; imported at the root so existing `crate::html::...` paths keep working.
+use ferro_core::{adblock, html, storage, url_util};
 
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::HiDpi::{

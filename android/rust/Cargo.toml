@@ -1,0 +1,12 @@
+[package]
+name = "ferro-android"
+version = "0.1.0"
+edition = "2024"
+description = "JNI bridge: Android shell fetches with the OS network stack, Rust parses and encodes pages"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ferro-core = { path = "../../core" }
+jni = { version = "0.21", default-features = false }

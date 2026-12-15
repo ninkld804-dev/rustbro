@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+// No AndroidX, no Kotlin: only framework classes, so nothing extra is loaded at runtime.
+android {
+    namespace 'dev.ferro.browser'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'dev.ferro.browser'
+        minSdk 21 // Android 5.0: keeps old low-RAM phones in reach
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    signingConfigs {
+        release {
+            // Set these to sign with your own key; otherwise release falls back to the debug key.
+            def ks = System.getenv('FERRO_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('FERRO_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('FERRO_KEY_ALIAS')
+                keyPassword System.getenv('FERRO_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false // two small classes, nothing to shrink
+            signingConfig System.getenv('FERRO_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+// Builds the Rust Lite engine (android/rust) into jniLibs before every build. Needs cargo-ndk
+// and an NDK (ANDROID_NDK_HOME, or the newest one under the SDK's ndk/ folder).
+def jniOut = file('src/main/jniLibs')
+tasks.register('cargoNdk', Exec) {
+    workingDir file('../rust')
+    commandLine 'cargo', 'ndk', '--platform', '21',
+            '-t', 'arm64-v8a', '-t', 'armeabi-v7a', '-t', 'x86_64',
+            '-o', jniOut.absolutePath, 'build', '--release'
+}
+tasks.named('preBuild') { dependsOn 'cargoNdk' }

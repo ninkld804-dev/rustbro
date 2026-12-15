@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "Ultra-lightweight dual-engine desktop web browser in pure Rust for Windows"
 
+[workspace]
+members = ["core", "android/rust"]
+
 [dependencies]
+ferro-core = { path = "core" }
 webview2-com = "0.33"
 windows-core = "0.58"
 windows = { version = "0.58", features = [
