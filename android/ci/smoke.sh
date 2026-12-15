@@ -43,14 +43,23 @@ wait_for home 'text="Ferro"'
 wait_for home 'app RAM'
 note home "app PSS $(app_pss) KB | $(status_line home)"
 
-# 2. A plain page in Lite.
+# Edge to edge (forced on Android 15+): the omnibox must start below the status bar (>= 24dp).
+density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
+read -r _ oy1 _ _ <<<"$(grep -oP 'class="android.widget.EditText"[^>]*bounds="\K[^"]+' "$out/home.xml" | head -1 | tr -c '0-9' ' ')"
+min_y=$(( 24 * density / 160 ))
+note layout "omnibox top y=${oy1}px, status bar >= ${min_y}px at ${density}dpi"
+[ "${oy1:-0}" -ge "$min_y" ] || fail layout "omnibox overlaps the status bar (y=${oy1}px < ${min_y}px)"
+
+# 2. A plain page in Lite (example.com is one paragraph, no heading, as of Dec 2026).
 open_url https://example.com/
-wait_for example 'Example Domain'
+wait_for example 'documentation examples'
+wait_for example 'app RAM' # status is reset per page, so this is the new one
 note example.com "app PSS $(app_pss) KB | $(status_line example)"
 
 # 3. Thai Wikipedia in Lite (UTF-8 Thai text must come through JNI intact).
 open_url 'https://th.wikipedia.org/wiki/%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B9%80%E0%B8%97%E0%B8%A8%E0%B9%84%E0%B8%97%E0%B8%A2'
 wait_for thai 'text="ประเทศไทย'
+wait_for thai 'app RAM'
 note th.wikipedia "app PSS $(app_pss) KB | $(status_line thai)"
 
 # 4. A JS site auto-routes to Full (WebView); then switch back to Lite, which destroys the WebView.

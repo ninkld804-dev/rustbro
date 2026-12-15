@@ -349,10 +349,9 @@ public final class MainActivity extends Activity {
                     page = Native.errorPage(url, e.toString());
                 }
             }
-            long pssKb = Debug.getPss();
             String done = page;
             ui.post(() -> {
-                if (gen == generation && web == null && !isFinishing()) show(done, pssKb);
+                if (gen == generation && web == null && !isFinishing()) show(done);
             });
         });
     }
@@ -400,7 +399,7 @@ public final class MainActivity extends Activity {
         return out.toByteArray();
     }
 
-    private void show(String page, long pssKb) {
+    private void show(String page) {
         String[] recs = page.split(RS, -1);
         String[] head = recs[0].split(US, -1); // T title url status load_ms bytes
         rows.clear();
@@ -410,9 +409,22 @@ public final class MainActivity extends Activity {
         current = at(head, 2).isEmpty() ? current : at(head, 2); // final URL after redirects
         omnibox.setText(current.startsWith("ferro://") ? "" : current);
         setTitle(at(head, 1));
-        long kb = parseLong(at(head, 5)) / 1024;
-        status.setText(String.format(Locale.US, "Lite · %s ms · %d KB · app RAM %.1f MB (PSS)",
-                at(head, 4), kb, pssKb / 1024.0));
+        String base = String.format(Locale.US, "Lite · %s ms · %.1f KB",
+                at(head, 4), parseLong(at(head, 5)) / 1024.0);
+        status.setText(base);
+        // Measured after the page is drawn, with the same total dumpsys meminfo reports
+        // (including graphics), so the number is not flattered by measuring too early.
+        final int gen = generation;
+        ui.postDelayed(() -> io.execute(() -> {
+            Debug.MemoryInfo mi = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(mi);
+            int kb = mi.getTotalPss();
+            ui.post(() -> {
+                if (gen == generation && web == null) {
+                    status.setText(String.format(Locale.US, "%s · app RAM %.1f MB (PSS)", base, kb / 1024.0));
+                }
+            });
+        }), 800);
     }
 
     private final class RowAdapter extends BaseAdapter {
