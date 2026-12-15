@@ -72,8 +72,9 @@ jobs:
           name: ferro-android-smoke-api${{ matrix.api-level }}
           path: smoke-out
 
-  # Each main build that passed the emulator test becomes a GitHub Release, so the newest APK
-  # is always at releases/latest/download/ferro-android.apk (linked from the README).
+  # The newest main build that passed the emulator test replaces the APK on the "android-latest"
+  # release, so releases/download/android-latest/ferro-android.apk (linked from the README) is
+  # always the newest. Not marked Latest: that stays on the Windows release.
   release:
     needs: [build, smoke]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -85,18 +86,20 @@ jobs:
         with:
           name: ferro-android-apk
           path: apk
-      - name: Publish release
+      - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           mv apk/app-release.apk ferro-android.apk
-          tag="android-build-${GITHUB_RUN_NUMBER}"
-          if gh release view "$tag" >/dev/null 2>&1; then # re-run of the same build
+          tag=android-latest
+          notes="Newest Android APK from main (${GITHUB_SHA::7}, CI run ${GITHUB_RUN_NUMBER}); it passed the emulator smoke test on Android 10 and 15. Android 5.0+. Builds are signed with different debug keys, so uninstall the previous build before installing a new one."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$tag" --notes "$notes"
             gh release upload "$tag" ferro-android.apk --clobber
           else
-            gh release create "$tag" ferro-android.apk --target "$GITHUB_SHA" --latest \
-              --title "Ferro Android build ${GITHUB_RUN_NUMBER}" \
-              --notes "APK of ${GITHUB_SHA::7}; passed the emulator smoke test on Android 10 and 15. Each build is signed with a different debug key, so uninstall the previous build before installing this one."
+            gh release create "$tag" ferro-android.apk --target "$GITHUB_SHA" --latest=false \
+              --title "Ferro for Android (newest build)" --notes "$notes"
           fi
-          echo "::notice title=Download::https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/ferro-android.apk"
+          echo "::notice title=Download::https://github.com/$GH_REPO/releases/download/$tag/ferro-android.apk"

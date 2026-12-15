@@ -4,7 +4,7 @@ Ultra-lightweight dual-engine desktop web browser for Windows written in pure Ru
 
 ออกแบบมาให้ **เบา เร็ว กิน RAM ≤ 40 MB (Lite Mode) และกินพื้นที่ดิสก์ไม่เกิน 100 MB** โดยยังคงเปิดเว็บยุคใหม่ได้จริง 100%
 
-📱 **Android: [ดาวน์โหลด APK ล่าสุด](https://github.com/ninkld804-dev/rustbro/releases/latest/download/ferro-android.apk)** (~0.5 MB, Android 5.0+) · [รายละเอียด](#android-apk)
+📱 **Android: [ดาวน์โหลด APK ล่าสุด](https://github.com/ninkld804-dev/rustbro/releases/download/android-latest/ferro-android.apk)** (~0.5 MB, Android 5.0+) · [รายละเอียด](#android-apk)
 
 ## Architecture (Dual-Engine)
 
@@ -112,7 +112,7 @@ cd android
 
 ถ้าไม่ได้ตั้ง `FERRO_KEYSTORE`, `FERRO_KEYSTORE_PASSWORD`, `FERRO_KEY_ALIAS`, `FERRO_KEY_PASSWORD` ตัว release จะ sign ด้วย debug key (ติดตั้งเองได้ แต่ APK ที่ build จากเครื่องต่างกันจะอัปเดตทับกันไม่ได้ ต้องถอนก่อน)
 
-**ดาวน์โหลด:** [`ferro-android.apk`](https://github.com/ninkld804-dev/rustbro/releases/latest/download/ferro-android.apk) ลิงก์นี้ชี้ไปที่ build ล่าสุดของ `main` เสมอ (ทุก build อยู่ที่หน้า [Releases](https://github.com/ninkld804-dev/rustbro/releases)) เปิดลิงก์บนมือถือแล้วแตะไฟล์เพื่อติดตั้ง (ครั้งแรกระบบจะถามให้อนุญาต "ติดตั้งแอปที่ไม่รู้จัก")
+**ดาวน์โหลด:** [`ferro-android.apk`](https://github.com/ninkld804-dev/rustbro/releases/download/android-latest/ferro-android.apk) ลิงก์นี้ชี้ไปที่ build ล่าสุดของ `main` เสมอ (release [`android-latest`](https://github.com/ninkld804-dev/rustbro/releases/tag/android-latest) ถูกอัปเดตทุกครั้ง) เปิดลิงก์บนมือถือแล้วแตะไฟล์เพื่อติดตั้ง (ครั้งแรกระบบจะถามให้อนุญาต "ติดตั้งแอปที่ไม่รู้จัก")
 
 GitHub Actions (`.github/workflows/android.yml`) build APK ทุกครั้งที่ push แล้วเปิดใน emulator (Android 10 และ 15) เพื่อทดสอบหน้าเว็บจริงและวัด RAM; build ของ `main` ที่ผ่านแล้วเท่านั้นจึงถูกปล่อยเป็น Release
 
