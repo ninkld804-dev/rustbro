@@ -30,8 +30,11 @@ impl Enc {
 
     fn field(&mut self, value: &str) {
         self.0.push(US);
-        self.0
-            .extend(value.chars().map(|c| if c == RS || c == US { ' ' } else { c }));
+        self.0.extend(
+            value
+                .chars()
+                .map(|c| if c == RS || c == US { ' ' } else { c }),
+        );
     }
 
     fn spans(&mut self, spans: &[Span]) {
@@ -77,6 +80,18 @@ fn encode(doc: &Document) -> String {
             Block::CodeBlock { text } => {
                 e.rec("C");
                 e.field(text);
+            }
+            Block::Image {
+                src,
+                alt,
+                width,
+                height,
+            } => {
+                e.rec("I");
+                e.field(src);
+                e.field(alt);
+                e.field(&width.to_string());
+                e.field(&height.to_string());
             }
             Block::Divider => e.rec("D"),
             Block::SearchForm {
@@ -258,9 +273,26 @@ mod tests {
         let out = encode(&android_home());
         for r in out.split(RS) {
             let kind = r.split(US).next().unwrap();
-            assert!(["T", "H", "P", "L", "S", "D", "B"].contains(&kind), "unexpected {kind}");
+            assert!(
+                ["T", "H", "P", "L", "S", "D", "B"].contains(&kind),
+                "unexpected {kind}"
+            );
         }
-        assert!(!out.contains("ferro://bookmarks") && !out.contains("Ctrl+L") && !out.contains("WebView2"));
+        assert!(
+            !out.contains("ferro://bookmarks")
+                && !out.contains("Ctrl+L")
+                && !out.contains("WebView2")
+        );
         assert!(out.contains("https://th.wikipedia.org/"));
+    }
+
+    #[test]
+    fn test_encode_image_record() {
+        let html = "<img src='/a.png' alt='Pic' width=640 height=480>";
+        let doc = html::parse_html("https://e.com/", html, "text/html", 200, 1, html.len());
+        let out = encode(&doc);
+        let recs: Vec<Vec<&str>> = out.split(RS).map(|r| r.split(US).collect()).collect();
+        let i = recs.iter().find(|r| r[0] == "I").unwrap();
+        assert_eq!(i[1..], ["https://e.com/a.png", "Pic", "640", "480"]);
     }
 }

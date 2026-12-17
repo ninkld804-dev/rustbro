@@ -470,6 +470,17 @@ pub unsafe fn paint_lite_document(
                     }
                     y += box_h + (12.0 * dpi_scale) as i32;
                 }
+                Block::Image { alt, .. } => {
+                    let alt = alt.trim();
+                    if !alt.is_empty() {
+                        let text = format!("[img: {alt}]");
+                        let h = measure_wrapped_text(mem_dc, fonts.small, &text, col_w);
+                        if y + h >= 0 && y <= vh {
+                            draw_wrapped_text(mem_dc, fonts.small, COL_MUTED, &text, col_x, y, col_w, vh);
+                        }
+                        y += h + (10.0 * dpi_scale) as i32;
+                    }
+                }
                 Block::Divider => {
                     y += (6.0 * dpi_scale) as i32;
                     if y >= 0 && y <= vh {

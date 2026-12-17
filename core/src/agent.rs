@@ -130,6 +130,14 @@ fn block_lines(block: &Block, max: usize, links: &mut Links, out: &mut Vec<Line>
                 out.push(plain(format!("```\n{chunk}\n```")));
             }
         }
+        Block::Image { alt, .. } => {
+            let alt = alt.trim();
+            if !alt.is_empty() {
+                for chunk in split_chars(alt, (max - LINE_OVERHEAD).saturating_sub(7).max(8)) {
+                    out.push(plain(format!("[img: {chunk}]")));
+                }
+            }
+        }
         Block::Divider => out.push(plain("---".into())),
         Block::SearchForm {
             action_url,

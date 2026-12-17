@@ -39,6 +39,7 @@ pub enum Block {
     ListItem { bullet: String, spans: Vec<Span> },
     Quote { spans: Vec<Span> },
     CodeBlock { text: String },
+    Image { src: String, alt: String, width: u32, height: u32 },
     Divider,
     SearchForm {
         action_url: String,
@@ -342,9 +343,32 @@ pub fn parse_html(url: &str, html: &str, content_type: &str, status_code: u32, l
         };
     }
 
-    let mut parser = HtmlParser::new(url);
+    let mut parser = HtmlParser::new(url, true);
     parser.parse(html);
+    // Safety net: unbalanced boilerplate tags must never blank a page.
+    if parser.skipped_boilerplate && !parser.has_content() {
+        parser = HtmlParser::new(url, false);
+        parser.parse(html);
+    }
     parser.finish(status_code, load_ms, bytes_read)
+}
+
+const MAX_IMAGES: usize = 60;
+
+fn is_boiler_role(attrs: &str) -> bool {
+    extract_attr(attrs, "role").is_some_and(|r| {
+        r.split_ascii_whitespace().any(|t| {
+            matches!(t.to_ascii_lowercase().as_str(), "navigation" | "complementary" | "contentinfo")
+        })
+    })
+}
+
+fn first_srcset_url(srcset: &str) -> Option<String> {
+    srcset
+        .split(',')
+        .filter_map(|c| c.split_whitespace().next())
+        .find(|u| !u.is_empty())
+        .map(str::to_string)
 }
 
 struct HtmlParser {
@@ -363,6 +387,11 @@ struct HtmlParser {
     code_depth: usize,
     href_stack: Vec<String>,
     skip_tag: Option<String>,
+    skip_boilerplate: bool,
+    boiler_tag: Option<String>,
+    boiler_depth: usize,
+    skipped_boilerplate: bool,
+    image_count: usize,
     saw_js_required_hint: bool,
     total_text_chars: usize,
     // Simple form capture for search boxes (e.g., DuckDuckGo Lite, Wikipedia)
@@ -371,7 +400,7 @@ struct HtmlParser {
 }
 
 impl HtmlParser {
-    fn new(base_url: &str) -> Self {
+    fn new(base_url: &str, skip_boilerplate: bool) -> Self {
         Self {
             base_url: base_url.to_string(),
             title: String::new(),
@@ -388,6 +417,11 @@ impl HtmlParser {
             code_depth: 0,
             href_stack: Vec::new(),
             skip_tag: None,
+            skip_boilerplate,
+            boiler_tag: None,
+            boiler_depth: 0,
+            skipped_boilerplate: false,
+            image_count: 0,
             saw_js_required_hint: false,
             total_text_chars: 0,
             cur_form_action: None,
@@ -440,6 +474,20 @@ impl HtmlParser {
         self.flush_block();
     }
 
+    fn has_content(&self) -> bool {
+        self.blocks.iter().any(|b| {
+            matches!(
+                b,
+                Block::Heading { .. }
+                    | Block::Paragraph { .. }
+                    | Block::ListItem { .. }
+                    | Block::Quote { .. }
+                    | Block::CodeBlock { .. }
+                    | Block::Image { .. }
+            )
+        })
+    }
+
     fn handle_tag(&mut self, raw_tag: &str) {
         let trimmed = raw_tag.trim();
         if trimmed.is_empty() {
@@ -462,6 +510,36 @@ impl HtmlParser {
                 self.skip_tag = None;
             }
             return;
+        }
+
+        // Boilerplate regions (nav/aside/footer/role=...): nesting-aware skip.
+        if self.skip_boilerplate {
+            let self_closing = trimmed.ends_with('/');
+            if let Some(ref btag) = self.boiler_tag {
+                if &tag_name == btag {
+                    if is_closing {
+                        self.boiler_depth -= 1;
+                        if self.boiler_depth == 0 {
+                            self.boiler_tag = None;
+                        }
+                    } else if !self_closing {
+                        self.boiler_depth += 1;
+                    }
+                } else if !is_closing && matches!(tag_name.as_str(), "script" | "style" | "svg" | "template" | "iframe" | "canvas" | "noscript") {
+                    self.skip_tag = Some(tag_name);
+                }
+                return;
+            }
+            if !is_closing
+                && !self_closing
+                && (matches!(tag_name.as_str(), "nav" | "aside" | "footer") || is_boiler_role(attrs_str))
+            {
+                self.flush_block();
+                self.skipped_boilerplate = true;
+                self.boiler_tag = Some(tag_name);
+                self.boiler_depth = 1;
+                return;
+            }
         }
 
         if is_closing {
@@ -565,10 +643,42 @@ impl HtmlParser {
                 }
             }
             "img" => {
-                if let Some(alt) = extract_attr(attrs_str, "alt") {
-                    let clean = decode_entities(&alt).trim().to_string();
-                    if !clean.is_empty() && clean.len() <= 80 {
-                        self.push_span(&format!("[img: {clean}] "));
+                let alt = extract_attr(attrs_str, "alt")
+                    .map(|a| decode_entities(&a).trim().to_string())
+                    .unwrap_or_default();
+                let raw_src = extract_attr(attrs_str, "src")
+                    .filter(|v| !v.trim().is_empty())
+                    .or_else(|| extract_attr(attrs_str, "data-src").filter(|v| !v.trim().is_empty()))
+                    .or_else(|| extract_attr(attrs_str, "srcset").and_then(|v| first_srcset_url(&v)))
+                    .or_else(|| extract_attr(attrs_str, "data-srcset").and_then(|v| first_srcset_url(&v)));
+                let dim = |n: &str| extract_attr(attrs_str, n).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<u32>().ok());
+                let (w, h) = (dim("width"), dim("height"));
+                let tiny = matches!((w, h), (Some(w), Some(h)) if w < 48 && h < 48);
+                let src = raw_src
+                    .map(|v| decode_entities(&v))
+                    .filter(|v| !v.trim().to_ascii_lowercase().starts_with("data:"))
+                    .and_then(|v| resolve_href(&self.base_url, &v))
+                    .filter(|v| {
+                        let path = v.split(['?', '#']).next().unwrap_or("");
+                        !path.to_ascii_lowercase().ends_with(".svg")
+                    });
+                match src {
+                    Some(src) => {
+                        if !tiny && self.image_count < MAX_IMAGES && self.blocks.len() <= 1500 {
+                            self.flush_block();
+                            self.image_count += 1;
+                            self.blocks.push(Block::Image {
+                                src,
+                                alt: alt.chars().take(300).collect(),
+                                width: w.unwrap_or(0),
+                                height: h.unwrap_or(0),
+                            });
+                        }
+                    }
+                    None => {
+                        if !alt.is_empty() && alt.len() <= 80 {
+                            self.push_span(&format!("[img: {alt}] "));
+                        }
                     }
                 }
             }
@@ -611,7 +721,7 @@ impl HtmlParser {
     }
 
     fn handle_text(&mut self, raw: &str) {
-        if self.skip_tag.is_some() {
+        if self.skip_tag.is_some() || self.boiler_tag.is_some() {
             return;
         }
         let decoded = decode_entities(raw);
@@ -918,5 +1028,85 @@ mod tests {
             }
         });
         assert!(has_resolved_link);
+    }
+
+    fn parse(html: &str) -> Document {
+        parse_html("https://e.com/dir/page", html, "text/html", 200, 1, html.len())
+    }
+    fn images(doc: &Document) -> Vec<(String, String, u32, u32)> {
+        doc.blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Image { src, alt, width, height } => Some((src.clone(), alt.clone(), *width, *height)),
+                _ => None,
+            })
+            .collect()
+    }
+    fn texts(doc: &Document) -> String {
+        let mut out = String::new();
+        for b in &doc.blocks {
+            if let Block::Paragraph { spans } | Block::Heading { spans, .. } | Block::ListItem { spans, .. } = b {
+                for s in spans {
+                    out.push_str(&s.text);
+                }
+                out.push('|');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_image_src_choice_and_resolution() {
+        let doc = parse(
+            "<p>a<img src='/x.png' alt='A' width=300 height=200>b</p>\
+             <img data-src='rel.jpg'><img srcset='/s1.webp 1x, /s2.webp 2x'>\
+             <img data-srcset='//cdn.e.com/d.png 2x'>\
+             <img src='/p.png?x=1&amp;y=2' width='x'>",
+        );
+        let imgs = images(&doc);
+        assert_eq!(imgs[0], ("https://e.com/x.png".into(), "A".into(), 300, 200));
+        assert_eq!(imgs[1].0, "https://e.com/dir/rel.jpg");
+        assert_eq!(imgs[2].0, "https://e.com/s1.webp");
+        assert_eq!(imgs[3].0, "https://cdn.e.com/d.png");
+        assert_eq!(imgs[4], ("https://e.com/p.png?x=1&y=2".into(), "".into(), 0, 0));
+        // image splits the paragraph
+        assert!(texts(&doc).starts_with("a|b|"));
+    }
+
+    #[test]
+    fn test_image_skips() {
+        let doc = parse(
+            "<img src='data:image/png;base64,AAA'><img src='/a.SVG?v=1'><img src='/t.png' width=10 height=10>\
+             <img src='/ok.png' width=10><img src='/big.png' width=10 height=100>\
+             <p>x</p><img src='data:,x' alt='Logo'>",
+        );
+        let imgs = images(&doc);
+        assert_eq!(imgs.len(), 2);
+        assert_eq!(imgs[0].0, "https://e.com/ok.png");
+        assert!(texts(&doc).contains("[img: Logo]"));
+    }
+
+    #[test]
+    fn test_image_cap() {
+        let html: String = (0..100).map(|i| format!("<img src='/{i}.png'>")).collect();
+        assert_eq!(images(&parse(&html)).len(), 60);
+    }
+
+    #[test]
+    fn test_boilerplate_skipped_with_nesting() {
+        let doc = parse(
+            "<nav><nav>inner</nav>still nav<img src='/n.png'></nav><p>Main one</p>\
+             <div role='navigation'><div>a</div><div><div>b</div></div>menu</div>\
+             <aside>side<aside>x</aside>side2</aside><footer><script>var a='</footer>';</script>foot</footer>\
+             <div role=contentinfo>ci</div><div role='complementary extra'>co</div><nav/><p>Main two</p>",
+        );
+        assert_eq!(texts(&doc), "Main one|Main two|");
+        assert!(images(&doc).is_empty());
+    }
+
+    #[test]
+    fn test_boilerplate_fallback_on_unbalanced_nav() {
+        let doc = parse("<nav><p>All the content</p><p>more</p>");
+        assert!(texts(&doc).contains("All the content"));
     }
 }
