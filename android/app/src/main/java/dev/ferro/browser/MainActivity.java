@@ -19,6 +19,7 @@ import android.widget.ImageView;
 import java.util.HashSet;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
 import android.os.Handler;
@@ -284,9 +285,19 @@ public final class MainActivity extends Activity {
             Debug.MemoryInfo mi = new Debug.MemoryInfo();
             Debug.getMemoryInfo(mi);
             int kb = mi.getTotalPss();
+            // Where the RAM goes (API 23+): on real phones the GPU buffers ("gfx") can dwarf the
+            // page itself, which the emulator does not show.
+            String parts = "";
+            if (Build.VERSION.SDK_INT >= 23) {
+                parts = String.format(Locale.US, " [gfx %s · java %s · native %s]",
+                        mb(mi.getMemoryStat("summary.graphics")),
+                        mb(mi.getMemoryStat("summary.java-heap")),
+                        mb(mi.getMemoryStat("summary.native-heap")));
+            }
+            String extra = parts;
             main.post(() -> {
                 if (gen == generation && alive()) {
-                    ui.status.setText(String.format(Locale.US, "%s · app RAM %.1f MB (PSS)", base, kb / 1024.0));
+                    ui.status.setText(String.format(Locale.US, "%s · app RAM %.1f MB (PSS)%s", base, kb / 1024.0, extra));
                 }
             });
         }), 800);
@@ -360,6 +371,9 @@ public final class MainActivity extends Activity {
     }
 
     /** Rows are recycled, so every property a kind changes is reset here first. */
+    private static final java.util.regex.Pattern BARE_URL =
+            java.util.regex.Pattern.compile("(https?://)?[\\w.-]+\\.[a-z]{2,}(/\\S*)?", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     private void bind(TextView tv, String[] f) {
         int h = ui.dp(16);
         tv.setTextColor(Ui.PAGE_TEXT);
@@ -417,8 +431,23 @@ public final class MainActivity extends Activity {
                 break;
             default: // "P" and any kind a newer core might add
                 text = spans(f, 1);
+                // A paragraph that is only a bare address (search results print one under each
+                // result) reads like the green URL line of a search page.
+                if (f.length == 4 && at(f, 2).isEmpty() && BARE_URL.matcher(at(f, 3).trim()).matches()) {
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                    tv.setTextColor(0xFF188038);
+                    tv.setPadding(h, 0, h, ui.dp(8));
+                }
         }
         tv.setText(text);
+    }
+
+    private static String mb(String kbStat) {
+        try {
+            return String.format(Locale.US, "%.0f", Long.parseLong(kbStat) / 1024.0);
+        } catch (RuntimeException e) {
+            return "?";
+        }
     }
 
     private void bindImage(ImageView iv, String[] f) {

@@ -525,7 +525,7 @@ impl HtmlParser {
                     } else if !self_closing {
                         self.boiler_depth += 1;
                     }
-                } else if !is_closing && matches!(tag_name.as_str(), "script" | "style" | "svg" | "template" | "iframe" | "canvas" | "noscript") {
+                } else if !is_closing && matches!(tag_name.as_str(), "script" | "style" | "svg" | "template" | "iframe" | "canvas" | "noscript" | "select" | "datalist") {
                     self.skip_tag = Some(tag_name);
                 }
                 return;
@@ -586,7 +586,8 @@ impl HtmlParser {
 
         // Opening tag
         match tag_name.as_str() {
-            "script" | "style" | "svg" | "template" | "iframe" | "canvas" => {
+            // select/datalist: option lists (regions, sort orders) are form widgets, not content.
+            "script" | "style" | "svg" | "template" | "iframe" | "canvas" | "select" | "datalist" => {
                 self.skip_tag = Some(tag_name);
             }
             "noscript" => {
@@ -1109,4 +1110,14 @@ mod tests {
         let doc = parse("<nav><p>All the content</p><p>more</p>");
         assert!(texts(&doc).contains("All the content"));
     }
+
+    #[test]
+    fn test_select_options_are_not_content() {
+        let html = r#"<html><body><form><select name="kl"><option>All Regions</option><option>Thailand (en)</option></select></form><p>Result text</p></body></html>"#;
+        let doc = parse_html("https://lite.duckduckgo.com/lite/", html, "text/html", 200, 0, 0);
+        let text = format!("{:?}", doc.blocks);
+        assert!(!text.contains("All Regions"), "{text}");
+        assert!(text.contains("Result text"), "{text}");
+    }
+
 }
