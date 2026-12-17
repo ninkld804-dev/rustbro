@@ -11,3 +11,4 @@ Thumbs.db
 /android/app/build/
 /android/app/src/main/jniLibs/
 /android/local.properties
+/ferro-android.apk
