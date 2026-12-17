@@ -5,7 +5,16 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Outline;
+import android.view.ViewOutlineProvider;
+import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.view.Gravity;
+import android.text.TextUtils;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -269,7 +278,16 @@ public final class MainActivity extends Activity {
         failed.clear();
         inFlight.clear();
         rows.clear();
-        for (int i = 1; i < recs.length; i++) rows.add(recs[i].split(US, -1));
+        boolean hasResults = false;
+        for (int i = 1; i < recs.length; i++) {
+            String[] r = recs[i].split(US, -1);
+            if ("R".equals(r[0])) hasResults = true;
+            rows.add(r);
+        }
+        String finalUrl = !at(head, 2).isEmpty() ? at(head, 2) : current;
+        if (!hasResults && !finalUrl.startsWith("ferro://")) {
+            rows.add(0, new String[] {"HDR", at(head, 1), finalUrl});
+        }
         adapter.notifyDataSetChanged();
         list.setSelection(0);
         if (!at(head, 2).isEmpty()) current = at(head, 2); // final URL after redirects
@@ -321,12 +339,13 @@ public final class MainActivity extends Activity {
 
         @Override
         public int getViewTypeCount() {
-            return 2;
+            return 3;
         }
 
         @Override
         public int getItemViewType(int i) {
-            return "I".equals(rows.get(i)[0]) ? 1 : 0;
+            String k = rows.get(i)[0];
+            return "I".equals(k) ? 1 : "R".equals(k) || "HDR".equals(k) ? 2 : 0;
         }
 
         @Override
@@ -336,6 +355,11 @@ public final class MainActivity extends Activity {
                 ImageView iv = convert instanceof ImageView ? (ImageView) convert : newImage();
                 bindImage(iv, f);
                 return iv;
+            }
+            if (getItemViewType(i) == 2) {
+                View card = convert != null ? convert : newCard();
+                bindCard(card, f);
+                return card;
             }
             TextView tv = convert instanceof TextView ? (TextView) convert : newRow();
             bind(tv, f);
@@ -347,6 +371,190 @@ public final class MainActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setMovementMethod(LinkMovementMethod.getInstance());
         return tv;
+    }
+
+
+    /** Holder for the result/header card: site icon, site name, url line, title, snippet. */
+    private static final class Card {
+        ImageView icon;
+        TextView site, url, title, snippet;
+    }
+
+    private TextView cardText(int sp, int color) {
+        TextView t = new TextView(this);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private View newCard() {
+        Card c = new Card();
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackgroundColor(Ui.PAGE_SURFACE);
+        col.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        c.icon = new ImageView(this);
+        c.icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        c.icon.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline o) {
+                o.setOval(0, 0, v.getWidth(), v.getHeight());
+            }
+        });
+        c.icon.setClipToOutline(true);
+        head.addView(c.icon, new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)));
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        c.site = cardText(16, Ui.PAGE_TEXT);
+        c.site.setSingleLine(true);
+        c.site.setEllipsize(TextUtils.TruncateAt.END);
+        c.url = cardText(14, Ui.PAGE_URL);
+        c.url.setSingleLine(true);
+        c.url.setEllipsize(TextUtils.TruncateAt.END);
+        names.addView(c.site);
+        names.addView(c.url);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        nlp.leftMargin = ui.dp(12);
+        head.addView(names, nlp);
+        col.addView(head);
+        c.title = cardText(22, Ui.PAGE_LINK);
+        c.title.setMaxLines(3);
+        c.title.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = ui.dp(12);
+        col.addView(c.title, tlp);
+        c.snippet = cardText(15, Ui.PAGE_MUTED);
+        c.snippet.setMaxLines(4);
+        c.snippet.setEllipsize(TextUtils.TruncateAt.END);
+        c.snippet.setLineSpacing(0, 1.25f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = ui.dp(8);
+        col.addView(c.snippet, slp);
+        FrameLayout wrap = new FrameLayout(this); // the page-coloured gap below each card
+        wrap.setBackgroundColor(Ui.PAGE_BG);
+        wrap.setPadding(0, 0, 0, ui.dp(8));
+        wrap.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.setTag(c);
+        col.setTag(c);
+        return wrap;
+    }
+
+    private static String hostOf(String url) {
+        try {
+            String h = Uri.parse(url).getHost();
+            return h == null ? "" : h;
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** scheme://host then the path segments joined with a chevron, like the Google app. */
+    private static String prettyUrl(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            if (host == null) return url;
+            StringBuilder sb = new StringBuilder();
+            sb.append(u.getScheme()).append("://").append(host);
+            for (String seg : u.getPathSegments()) sb.append(" › ").append(seg);
+            return sb.toString();
+        } catch (RuntimeException e) {
+            return url;
+        }
+    }
+
+    private void bindCard(View wrap, String[] f) {
+        Card c = (Card) wrap.getTag();
+        boolean header = "HDR".equals(f[0]);
+        String url = header ? at(f, 2) : at(f, 1);
+        String host = hostOf(url);
+        String site = header ? (host.startsWith("www.") ? host.substring(4) : host)
+                : at(f, 3).isEmpty() ? host : at(f, 3);
+        String title = header ? at(f, 1).isEmpty() ? site : at(f, 1)
+                : at(f, 2).isEmpty() ? url : at(f, 2);
+        String snippet = header ? "" : at(f, 4);
+        c.site.setText(site);
+        c.url.setText(prettyUrl(url));
+        c.title.setText(title);
+        c.title.setTextColor(header ? Ui.PAGE_TEXT : Ui.PAGE_LINK);
+        c.snippet.setText(snippet);
+        c.snippet.setVisibility(snippet.isEmpty() ? View.GONE : View.VISIBLE);
+        bindIcon(c.icon, host, site);
+        View col = ((ViewGroup) wrap).getChildAt(0);
+        if (header) {
+            col.setOnClickListener(null);
+            col.setClickable(false);
+        } else {
+            col.setOnClickListener(v -> navigate(url));
+        }
+    }
+
+    /** Circle with the site's first letter, shown until (or instead of) the real icon. */
+    private final class LetterDrawable extends Drawable {
+        private final String letter;
+        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        LetterDrawable(String site) {
+            letter = site.isEmpty() ? "?" : site.substring(0, site.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
+            bg.setColor(Ui.PAGE_RULE);
+            fg.setColor(Ui.PAGE_TEXT);
+            fg.setTextAlign(Paint.Align.CENTER);
+        }
+
+        @Override
+        public void draw(Canvas cv) {
+            android.graphics.Rect r = getBounds();
+            cv.drawCircle(r.exactCenterX(), r.exactCenterY(), Math.min(r.width(), r.height()) / 2f, bg);
+            fg.setTextSize(r.height() * 0.5f);
+            cv.drawText(letter, r.exactCenterX(), r.exactCenterY() - (fg.ascent() + fg.descent()) / 2f, fg);
+        }
+
+        @Override
+        public void setAlpha(int a) {}
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter cf) {}
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** Same host loads once: the icon URL is the cache key. */
+    private void bindIcon(ImageView iv, String host, String site) {
+        if (host.isEmpty()) {
+            iv.setTag(null);
+            iv.setImageDrawable(new LetterDrawable(site));
+            return;
+        }
+        String key = "https://icons.duckduckgo.com/ip3/" + host + ".ico";
+        iv.setTag(key);
+        Bitmap b = cache.get(key);
+        if (b != null) {
+            iv.setImageBitmap(b);
+            return;
+        }
+        iv.setImageDrawable(new LetterDrawable(site));
+        if (failed.contains(key) || !inFlight.add(key) || imgPool.isShutdown()) return;
+        final int gen = generation;
+        imgPool.execute(() -> {
+            Bitmap bm = loadImage(key);
+            main.post(() -> {
+                inFlight.remove(key);
+                if (gen != generation || !alive()) return;
+                if (bm == null) failed.add(key);
+                else {
+                    cache.put(key, bm);
+                    adapter.notifyDataSetChanged();
+                }
+            });
+        });
     }
 
     private ImageView newImage() {
@@ -420,7 +628,7 @@ public final class MainActivity extends Activity {
             case "S":
                 text = "🔍  " + at(f, 3);
                 tv.setTextColor(Ui.PAGE_MUTED);
-                inset(tv, box(Color.WHITE, Ui.PAGE_RULE), 6, 20, 12);
+                inset(tv, box(Ui.PAGE_SEARCH_BG, Ui.PAGE_SEARCH_BG), 6, 20, 12);
                 tv.setOnClickListener(v -> askSearch(at(f, 1), at(f, 2), at(f, 3)));
                 break;
             case "B":
@@ -435,7 +643,7 @@ public final class MainActivity extends Activity {
                 // result) reads like the green URL line of a search page.
                 if (f.length == 4 && at(f, 2).isEmpty() && BARE_URL.matcher(at(f, 3).trim()).matches()) {
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                    tv.setTextColor(0xFF188038);
+                    tv.setTextColor(Ui.PAGE_URL);
                     tv.setPadding(h, 0, h, ui.dp(8));
                 }
         }

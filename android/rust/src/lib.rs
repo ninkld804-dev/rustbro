@@ -81,6 +81,13 @@ fn encode(doc: &Document) -> String {
                 e.rec("C");
                 e.field(text);
             }
+            Block::SearchResult { url, title, site, snippet } => {
+                e.rec("R");
+                e.field(url);
+                e.field(title);
+                e.field(site);
+                e.field(snippet);
+            }
             Block::Image {
                 src,
                 alt,

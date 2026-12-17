@@ -243,7 +243,22 @@ pub unsafe fn paint_lite_document(
         let mut y = (20.0 * dpi_scale) as i32 - state.scroll_y;
         let start_y = y;
 
-        for block in &doc.blocks {
+        // Search results have no card renderer on Windows: draw them as heading/paragraphs.
+        let expanded: Vec<Block>;
+        let blocks: &[Block] = if doc.blocks.iter().any(|b| matches!(b, Block::SearchResult { .. })) {
+            expanded = doc
+                .blocks
+                .iter()
+                .flat_map(|b| match b {
+                    Block::SearchResult { url, title, site, snippet } => Block::search_result_fallback(url, title, site, snippet),
+                    other => vec![other.clone()],
+                })
+                .collect();
+            &expanded
+        } else {
+            &doc.blocks
+        };
+        for block in blocks {
             match block {
                 Block::ChromeHero { subtitle } => {
                     // Vertically spacious Google New Tab wordmark ("Ferro" in Google 4-color palette)
@@ -481,6 +496,7 @@ pub unsafe fn paint_lite_document(
                         y += h + (10.0 * dpi_scale) as i32;
                     }
                 }
+                Block::SearchResult { .. } => {} // expanded above
                 Block::Divider => {
                     y += (6.0 * dpi_scale) as i32;
                     if y >= 0 && y <= vh {

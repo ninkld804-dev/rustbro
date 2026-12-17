@@ -139,6 +139,11 @@ fn block_lines(block: &Block, max: usize, links: &mut Links, out: &mut Vec<Line>
             }
         }
         Block::Divider => out.push(plain("---".into())),
+        Block::SearchResult { url, title, site, snippet } => {
+            for b in Block::search_result_fallback(url, title, site, snippet) {
+                block_lines(&b, max, links, out);
+            }
+        }
         Block::SearchForm {
             action_url,
             param_name,

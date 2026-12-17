@@ -52,6 +52,32 @@ pub enum Block {
         button_label: String,
         action: BannerAction,
     },
+    /// One organic result of a search engine results page (see `search_results`).
+    SearchResult {
+        url: String,
+        title: String,
+        site: String,
+        snippet: String,
+    },
+}
+
+impl Block {
+    /// Plain blocks for renderers without a result card: title link, snippet, site line.
+    pub fn search_result_fallback(url: &str, title: &str, site: &str, snippet: &str) -> Vec<Block> {
+        let span = |text: &str, href: Option<String>| Span {
+            text: text.to_string(),
+            bold: false,
+            italic: false,
+            code: false,
+            href,
+        };
+        let mut out = vec![Block::Heading { level: 3, spans: vec![span(title, Some(url.to_string()))] }];
+        if !snippet.is_empty() {
+            out.push(Block::Paragraph { spans: vec![span(snippet, None)] });
+        }
+        out.push(Block::Paragraph { spans: vec![span(site, None)] });
+        out
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -350,7 +376,126 @@ pub fn parse_html(url: &str, html: &str, content_type: &str, status_code: u32, l
         parser = HtmlParser::new(url, false);
         parser.parse(html);
     }
-    parser.finish(status_code, load_ms, bytes_read)
+    let mut doc = parser.finish(status_code, load_ms, bytes_read);
+    let results = search_results(url, html);
+    if !results.is_empty() {
+        // A results page: keep its search box, replace the rest (filters, region lists, ads)
+        // with one card per result.
+        let mut blocks: Vec<Block> = doc
+            .blocks
+            .drain(..)
+            .filter(|b| matches!(b, Block::SearchForm { .. }))
+            .take(1)
+            .collect();
+        blocks.extend(results);
+        doc.blocks = blocks;
+    }
+    doc
+}
+
+/// Organic results of DuckDuckGo Lite (`lite.duckduckgo.com/lite`), ads skipped. Each result
+/// is an `<a class='result-link'>` followed by a `result-snippet` cell and a `link-text` span.
+/// Returns nothing for any other page.
+pub fn search_results(page_url: &str, html: &str) -> Vec<Block> {
+    let host = crate::url_util::extract_host(page_url).unwrap_or_default();
+    if !(host == "lite.duckduckgo.com" || (host.ends_with("duckduckgo.com") && page_url.contains("/lite"))) {
+        return Vec::new();
+    }
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("result-link") {
+        let class_at = pos + rel;
+        pos = class_at + "result-link".len();
+        // The enclosing <a ...> tag.
+        let Some(tag_start) = lower[..class_at].rfind("<a") else { continue };
+        let Some(tag_end_rel) = lower[class_at..].find('>') else { break };
+        let tag_end = class_at + tag_end_rel;
+        if lower[tag_start..tag_end].contains("result-sponsored") {
+            continue;
+        }
+        // Ads sit in rows marked result-sponsored just before the link.
+        let row_from = lower[..tag_start].rfind("<tr").unwrap_or(tag_start);
+        if lower[row_from..tag_start].contains("result-sponsored") {
+            continue;
+        }
+        let Some(href) = extract_attr(&html[tag_start + 2..tag_end], "href") else { continue };
+        let Some(url) = resolve_href(page_url, &decode_entities(&href)).map(|u| unwrap_ddg_redirect(&u)) else {
+            continue;
+        };
+        if crate::url_util::extract_host(&url).is_some_and(|h| h.ends_with("duckduckgo.com")) {
+            continue; // ad redirects (y.js) and internal links
+        }
+        let Some(close_rel) = lower[tag_end..].find("</a>") else { break };
+        let title = text_of(&html[tag_end + 1..tag_end + close_rel]);
+        pos = tag_end + close_rel;
+        // Snippet: the next result-snippet cell before the next result.
+        let next = lower[pos..].find("result-link").map_or(lower.len(), |r| pos + r);
+        let snippet = lower[pos..next]
+            .find("result-snippet")
+            .and_then(|r| {
+                let at = pos + r;
+                let open = at + lower[at..].find('>')? + 1;
+                let close = open + lower[open..].find("</td>")?;
+                Some(text_of(&html[open..close]))
+            })
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let site = crate::url_util::extract_host(&url)
+            .map(|h| h.trim_start_matches("www.").to_string())
+            .unwrap_or_default();
+        out.push(Block::SearchResult { url, title, site, snippet });
+        if out.len() >= 50 {
+            break;
+        }
+    }
+    out
+}
+
+/// `//duckduckgo.com/l/?uddg=<encoded target>&rut=...` -> the target.
+fn unwrap_ddg_redirect(url: &str) -> String {
+    if !url.contains("duckduckgo.com/l/") {
+        return url.to_string();
+    }
+    url.split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("uddg="))
+        .map(percent_decode)
+        .unwrap_or_else(|| url.to_string())
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() && s.is_char_boundary(i + 1) && s.is_char_boundary(i + 3) {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Visible text of an HTML fragment: tags dropped, entities decoded, whitespace collapsed.
+fn text_of(fragment: &str) -> String {
+    let mut raw = String::with_capacity(fragment.len());
+    let mut in_tag = false;
+    for c in fragment.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => raw.push(c),
+            _ => {}
+        }
+    }
+    decode_entities(&raw).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 const MAX_IMAGES: usize = 60;
@@ -1118,6 +1263,40 @@ mod tests {
         let text = format!("{:?}", doc.blocks);
         assert!(!text.contains("All Regions"), "{text}");
         assert!(text.contains("Result text"), "{text}");
+    }
+
+
+    #[test]
+    fn test_ddg_lite_results() {
+        let html = r#"<html><body><form action="/lite/"><input name="q" value="22"><select name="kl"><option>All Regions</option></select></form>
+<table>
+<tr class="result-sponsored"><td>1.</td><td><a rel="nofollow" href="https://duckduckgo.com/y.js?ad=1" class='result-link'>Buy stuff</a></td></tr>
+<tr><td valign="top">1.&nbsp;</td><td><a rel="nofollow" href="https://www.youtube.com/watch?v=AgFeZr5ptV8" class='result-link'>Taylor Swift - 22 - <b>YouTube</b></a></td></tr>
+<tr><td>&nbsp;</td><td class='result-snippet'>Music video by Taylor Swift performing <b>22</b>. &amp; more</td></tr>
+<tr><td>&nbsp;</td><td><span class='link-text'>m.youtube.com/watch?v=AgFeZr5ptV8</span></td></tr>
+<tr><td valign="top">2.&nbsp;</td><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fth.wiktionary.org%2Fwiki%2F%E0%B8%B2&amp;rut=x" class='result-link'>า - วิกิพจนานุกรม</a></td></tr>
+<tr><td>&nbsp;</td><td class='result-snippet'>ลากข้าง; สระที่ออกเสียง อา</td></tr>
+</table></body></html>"#;
+        let doc = parse_html("https://lite.duckduckgo.com/lite/?q=22", html, "text/html", 200, 0, 0);
+        let results: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::SearchResult { url, title, site, snippet } => Some((url.clone(), title.clone(), site.clone(), snippet.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 2, "{:?}", doc.blocks);
+        assert_eq!(results[0].0, "https://www.youtube.com/watch?v=AgFeZr5ptV8");
+        assert_eq!(results[0].1, "Taylor Swift - 22 - YouTube");
+        assert_eq!(results[0].2, "youtube.com");
+        assert_eq!(results[0].3, "Music video by Taylor Swift performing 22. & more");
+        assert_eq!(results[1].0, "https://th.wiktionary.org/wiki/า");
+        assert_eq!(results[1].2, "th.wiktionary.org");
+        assert!(matches!(doc.blocks[0], Block::SearchForm { .. }), "search box first");
+        assert!(!format!("{:?}", doc.blocks).contains("All Regions"));
+        // Other sites are untouched.
+        assert!(search_results("https://example.com/", html).is_empty());
     }
 
 }
