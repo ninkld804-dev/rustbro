@@ -20,6 +20,10 @@ final class Ui {
     static final int BG = 0xFF202124, SURFACE = 0xFF303134, CODE_BG = 0xFF292A2D,
             TEXT = 0xFFE8EAED, MUTED = 0xFF9AA0A6, LINK = 0xFF8AB4F8, CODE = 0xFF81C995,
             WARN = 0xFFFDD663;
+    // Light page content colours (the chrome above stays dark).
+    static final int PAGE_BG = 0xFFFFFFFF, PAGE_TEXT = 0xFF202124, PAGE_LINK = 0xFF1A0DAB,
+            PAGE_MUTED = 0xFF5F6368, PAGE_RULE = 0xFFDADCE0, PAGE_CODE_BG = 0xFFF1F3F4,
+            PAGE_CODE = 0xFF1E6B3A, PAGE_BANNER_BG = 0xFFFEF7E0, PAGE_BANNER_TEXT = 0xFF3C4043;
 
     interface Go {
         void go(String input);
