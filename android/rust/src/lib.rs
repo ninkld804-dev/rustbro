@@ -237,6 +237,16 @@ pub extern "system" fn Java_dev_ferro_browser_Native_normalize<'l>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ferro_browser_Native_normalizeFull<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    input: JString<'l>,
+) -> jstring {
+    let input = arg(&mut env, &input);
+    ret(&mut env, &url_util::normalize_omnibox_input(&input, false))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_ferro_browser_Native_shouldBlock<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,

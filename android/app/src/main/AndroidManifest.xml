@@ -12,9 +12,12 @@
         android:allowBackup="false">
 
         <!-- configChanges: rotating keeps the same views instead of rebuilding them (and the WebView). -->
+        <!-- Full (system WebView) is the default engine: launcher and web link handler. Its process
+             stays alive so Chromium and the HTTP cache are warm. -->
         <activity
-            android:name=".MainActivity"
+            android:name=".FullActivity"
             android:exported="true"
+            android:process=":full"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
             <intent-filter>
@@ -30,12 +33,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Full engine in its own process: it is killed when Full closes, which is the only way to
-             give back what WebView loads into a process. The Lite process never loads WebView. -->
+        <!-- Lite reader / data-saver engine in the main process (never loads WebView). Exported so
+             the smoke test can start it directly. -->
         <activity
-            android:name=".FullActivity"
-            android:exported="false"
-            android:process=":full"
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
     </application>
 </manifest>

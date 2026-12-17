@@ -90,14 +90,14 @@ Output is a single standalone binary at `target/release/ferro-browser.exe` (`0.5
 
 ## Android (APK)
 
-แอป Android ใช้ Lite Engine ตัวเดียวกับ Windows (crate `core/` เป็น Rust ล้วน ไม่ผูกกับ OS) ส่วน UI เป็น Java เล็กๆ ที่ใช้แค่ class ของ Android เอง (ไม่มี AndroidX, ไม่มี Kotlin runtime)
+แอป Android เปิดด้วย **Full (Chromium WebView ของระบบ)** เป็นค่าเริ่มต้น เพราะความเร็วและความเข้ากันได้ของเว็บสำคัญกว่า RAM: ไอคอนและลิงก์ http/https เข้า Full ตรงๆ ทำงานใน process `:full` ของตัวเองที่ถูกเก็บไว้ให้อุ่นอยู่ตลอด (cache และ Chromium ไม่ถูกทิ้งระหว่างหน้า) พร้อมตัวบล็อกโฆษณา/ตัวติดตามจาก Rust list เดียวกัน ส่วน **Lite** (Rust Engine ตัวเดียวกับ Windows, crate `core/`) เป็นโหมดอ่าน/ประหยัดดาต้าที่เลือกเปิดเองด้วยปุ่ม engine และไม่โหลด WebView เลย UI เป็น Java เล็กๆ ที่ใช้แค่ class ของ Android เอง (ไม่มี AndroidX, ไม่มี Kotlin runtime)
 
 | ส่วน | Windows | Android |
 |---|---|---|
-| Lite: โหลดหน้าเว็บ | WinHTTP | `HttpURLConnection` ของระบบ (TLS/cert/proxy ของระบบ ไม่มี TLS ชุดที่สองใน RAM) |
+| Lite (โหมดอ่าน, ทางเลือก): โหลดหน้าเว็บ | WinHTTP | `HttpURLConnection` ของระบบ (TLS/cert/proxy ของระบบ ไม่มี TLS ชุดที่สองใน RAM) |
 | Lite: แปลง HTML | Rust `ferro-core` | Rust `ferro-core` ผ่าน JNI (`android/rust`) |
 | Lite: แสดงผล | GDI | `ListView` ที่สร้าง view เฉพาะแถวที่อยู่บนจอ |
-| Full | WebView2 (อยู่นอก process อยู่แล้ว) สร้างเมื่อเปิด Full เท่านั้น | WebView อยู่ใน process แยก `:full` ที่ถูกปิดทิ้งเมื่อกลับ Lite (`destroy()` อย่างเดียวคืน RAM ไม่หมด: วัดได้ 29 → 89 MB ค้าง) ; process Lite ไม่โหลด WebView เลย; ตอนซ่อนแอประบบเก็บ renderer คืนได้ (Android 8+) |
+| Full (ค่าเริ่มต้น) | WebView2 (อยู่นอก process อยู่แล้ว) สร้างเมื่อเปิด Full เท่านั้น | WebView ใน process แยก `:full` ที่อยู่ต่อไม่ถูกปิดทิ้ง (เริ่มเร็ว, HTTP cache ค้างไว้, หน้าเริ่มต้นฝังในแอป); ตอนซ่อนแอประบบเก็บ renderer คืนได้ (Android 8+) |
 | Ad blocker | Rust list เดียวกัน | Rust list เดียวกัน (`shouldInterceptRequest`) |
 
 ขนาด APK ประมาณ 0.5 MB (รวม `.so` 3 ABI: arm64-v8a, armeabi-v7a, x86_64) รองรับ Android 5.0 (API 21) ขึ้นไป

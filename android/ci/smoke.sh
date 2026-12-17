@@ -63,18 +63,29 @@ wait_for thai 'text="[^"]*\p{Thai}{4}'
 wait_for thai 'app RAM'
 note th.wikipedia "app PSS $(app_pss) KB | $(status_line thai)"
 
-# 4. A JS site opens Full in its own process (:full); switching back to Lite must end that process.
-open_url https://www.youtube.com/
-wait_for full 'text="Full"'
-sleep 20
-note "youtube (Full)" "Lite process $(app_pss "$pkg") KB | Full process $(app_pss "$pkg:full") KB | renderer: $(renderer_pss)"
-bounds=$(grep -oP 'text="Full"[^>]*bounds="\K[^"]+' "$out/full.xml" | head -1)
-read -r x1 y1 x2 y2 <<<"$(echo "$bounds" | tr -c '0-9' ' ')"
-adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
-wait_for back-to-lite 'text="Lite"'
-sleep 8
-full_pid=$(adb shell pidof "$pkg:full" 2>/dev/null | tr -d '\r' || true)
-note "back to Lite" "Lite process $(app_pss "$pkg") KB | Full process: ${full_pid:-gone} | renderer: $(renderer_pss)"
-[ -z "$full_pid" ] || fail "back to Lite" "Full process (pid $full_pid) still alive after leaving Full"
+# 4. Full (system WebView, the default engine) benchmark: each site is opened by starting
+# FullActivity directly; the status line "Full · <ms> ms · <host>" carries the load time. The list
+# runs twice: cold (first load after install) then warm (process, HTTP cache and Chromium kept).
+sites=(https://example.com/
+  'https://th.wikipedia.org/wiki/%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B9%80%E0%B8%97%E0%B8%A8%E0%B9%84%E0%B8%97%E0%B8%A2'
+  https://www.youtube.com/)
+hosts=(example.com th.wikipedia.org youtube.com) # the status line must name the new site, not the last one
+for round in cold warm; do
+  n=0
+  for site in "${sites[@]}"; do
+    n=$((n + 1))
+    adb shell am start -W -n "$pkg/.FullActivity" -d "'$site'" >/dev/null
+    wait_for "full-$round-$n" "text=\"Full · [0-9]+ ms · [^\"]*${hosts[$((n - 1))]}\""
+    ms=$(grep -oP 'text="Full · \K[0-9]+(?= ms)' "$out/full-$round-$n.xml" | head -1)
+    note "Full $round $n" "${ms} ms | $(grep -oP 'text="\KFull · [^"]*' "$out/full-$round-$n.xml" | head -1) | Full process $(app_pss "$pkg:full") KB | renderer: $(renderer_pss)"
+  done
+done
+
+# 5. Launcher start: the icon opens Full. TotalTime is the launch time reported by the system.
+adb shell input keyevent KEYCODE_HOME
+adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+wait_for launcher 'text="Full"'
+total=$(adb shell am start -W -n "$pkg/.FullActivity" | tr -d '\r' | awk '/TotalTime/ {print $2}')
+note "launcher (Full)" "TotalTime ${total:-?} ms"
 
 crashlog

@@ -78,7 +78,6 @@ public final class MainActivity extends Activity {
     private static final int MAX_IMG_BYTES = 3_000_000;
     private static final int MAX_REDIRECTS = 6;
     private static final int MAX_BACK = 50;
-    private static final int REQ_FULL = 1;
     private static final String RS = "\u001e", US = "\u001f";
     private static final int EX = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
 
@@ -99,6 +98,9 @@ public final class MainActivity extends Activity {
     private final ArrayList<String[]> rows = new ArrayList<>();
     private final RowAdapter adapter = new RowAdapter();
 
+    static final String EXTRA_FROM_FULL = "from_full";
+
+    private boolean fromFull; // started by Full: the engine button hands the page back
     private Ui ui;
     private ListView list;
     private String current = HOME;
@@ -108,6 +110,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         screenW = getResources().getDisplayMetrics().widthPixels;
+        fromFull = getIntent().getBooleanExtra(EXTRA_FROM_FULL, false);
         ui = new Ui(this, "Lite", () -> startFull(current), this::navigate);
         list = new ListView(this);
         list.setDivider(null);
@@ -136,6 +139,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        fromFull = intent.getBooleanExtra(EXTRA_FROM_FULL, false);
         if (intent.getData() != null) navigate(intent.getData().toString());
     }
 
@@ -185,22 +189,16 @@ public final class MainActivity extends Activity {
         loadLite(url);
     }
 
+    /** Switches to Full: hands the page back when Full started us, else starts Full with it. */
     private void startFull(String url) {
-        if (url.startsWith("ferro://")) {
-            ui.status.setText("Open a web page first, then switch to Full");
+        if (fromFull) {
+            setResult(RESULT_OK, new Intent().putExtra(FullActivity.EXTRA_URL, url.startsWith("ferro://") ? "" : url));
+            finish();
             return;
         }
-        startActivityForResult(new Intent(this, FullActivity.class).putExtra(FullActivity.EXTRA_URL, url), REQ_FULL);
-    }
-
-    /** Full returns the page it was on when the user switched back to Lite. */
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        String url = request == REQ_FULL && data != null ? data.getStringExtra(FullActivity.EXTRA_URL) : null;
-        if (url == null) return; // back from Full: this page is still on screen
-        pushHistory(url);
-        open(url); // no auto-route here, or a JavaScript site would bounce straight back to Full
+        Intent i = new Intent(this, FullActivity.class);
+        if (!url.startsWith("ferro://")) i.setData(Uri.parse(url));
+        startActivity(i);
     }
 
     private void loadLite(String url) {

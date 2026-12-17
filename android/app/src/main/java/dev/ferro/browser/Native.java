@@ -18,6 +18,9 @@ final class Native {
     /** Omnibox input to URL; words become a DuckDuckGo Lite search. */
     static native String normalize(String input);
 
+    /** Omnibox input to URL for Full: words become a full DuckDuckGo search. */
+    static native String normalizeFull(String input);
+
     /** Shared ad/tracker list, also used by the Windows shell. */
     static native boolean shouldBlock(String url);
 
